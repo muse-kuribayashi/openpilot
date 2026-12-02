@@ -1,36 +1,39 @@
-![](https://user-images.githubusercontent.com/47793918/233812617-beab2e71-57b9-479e-8bff-c3931347ca40.png)
+# N-BOX Muse Pilot
 
-## 🌞 What is sunnypilot?
-[sunnypilot](https://github.com/sunnyhaibin/sunnypilot) is a fork of comma.ai's openpilot, an open source driver assistance system. sunnypilot offers the user a unique driving experience for over 300+ supported car makes and models with modified behaviors of driving assist engagements. sunnypilot complies with comma.ai's safety rules as accurately as possible.
+Honda N-BOX Custom（JF3）専用に調整した openpilot フォーク。Mo の個人用プロジェクトで、自宅の comma four 本体の配布元として使う。
 
-## 💭 Join our Community Forum
-Join the official sunnypilot community forum to stay up to date with all the latest features and be a part of shaping the future of sunnypilot!
-* https://community.sunnypilot.ai/
+## 車両
 
-## Documentation
-https://docs.sunnypilot.ai/ is your one stop shop for everything from features to installation to FAQ about the sunnypilot
+- Honda N-BOX Custom JF3（2020年式、G・Lターボ Honda SENSING）
+- comma four + Honda Bosch A ハーネス
 
-## 🚘 Running on a dedicated device in a car
-First, check out this list of items you'll need to [get started](https://community.sunnypilot.ai/t/getting-started-using-sunnypilot-in-your-supported-car/251).
+## ベース
 
-## Installation
-Next, refer to the sunnypilot community forum for [installation instructions](https://community.sunnypilot.ai/t/read-before-installing-sunnypilot/254), as well as a complete list of [Recommended Branch Installations](https://community.sunnypilot.ai/t/recommended-branch-installations/235).
+- sunnypilot の MVL Honda フォーク（ブランチ `sp-honda-202607`、土台は 227b53e）
+- 車両の固定は本体側の設定（CarPlatformBundle = HONDA_NBOX_2G）で行う
 
-## 🎆 Pull Requests
-We welcome both pull requests and issues on GitHub. Bug fixes are encouraged.
+## 調整内容（2026-12-02、実車ログの実測に基づく）
 
-Pull requests should be against the most current `master` branch.
+- ハンドル制御：低速の追従の遅い漂い（周期12〜19秒、誤差95%点 約10°）に対して調整（kp 0.5 / ki 0.12 / kf 0.0003、N-BOX専用）
+- アクセル：ガス表を作り替え（0.3 m/s²以下はガス0で惰行、上限 1600→1300）、ガスを離すときの下向き段差を 20/送信（50Hz）に制限
+- 車間：relaxed で 3.0 秒（日本の推奨車間に合わせた。40 km/h で約33 m）
+- 加減速の上限を引き下げ（巡航 [1.15, 0.9, 0.65, 0.5]、MPC の減速側 −0.9、N-BOX の下限 −2.0 m/s²）
 
-## 📊 User Data
+## 判明したこと（実車検証で確定）
 
-By default, sunnypilot uploads the driving data to comma servers. You can also access your data through [comma connect](https://connect.comma.ai/).
+- **TJA（STEER_DOWN_TO_ZERO）はこの車では使えない**：その印のついた操舵フレームは JF3 の EPS が丸ごと無視する（正常時と異常時で、送信フレームのビット差がその1ビットだけだったことで確定）。このフォークにはフラグを入れていない。
+- **クルコン投入で設定速度が 105 km/h になる件**：Experimental Mode が ON のとき、初期設定速度の下限が 105 になる仕様（`selfdrive/car/cruise.py` の定数 `V_CRUISE_INITIAL_EXPERIMENTAL_MODE`）。通常モードの下限は 40。対策は本体画面で Experimental Mode を OFF にすること。コード側は変えていない。
 
-sunnypilot is open source software. The user is free to disable data collection if they wish to do so.
+## 更新の仕組み
 
-sunnypilot logs the road-facing camera, CAN, GPS, IMU, magnetometer, thermal sensors, crashes, and operating system logs.
-The driver-facing camera and microphone are only logged if you explicitly opt-in in settings.
+- 本体の更新係はこのフォークの `sp-honda-202607` を見る。ここへコミットを送れば、本体は次回のチェック（約1.5時間ごと）＋再起動で取り込む。
+- CarParams に効く変更（values.py / interface.py など）を送ったときは、本体側の CarParams の控え（`/data/params/d/CarParams*`）を消して再起動しないと実車に反映されない（2026-12-02 の教訓）。
+- 調整ファイルの控えと再適用スクリプトは本体の `/data/local_mods/` と、Muse 側の `~/workspace/comma-four-data/` にもある。
+- opendbc は姉妹フォーク [muse-kuribayashi/opendbc](https://github.com/muse-kuribayashi/opendbc) を submodule として参照する。
 
-By using this software, you understand that use of this software or its related services will generate certain types of user data, which may be logged and stored at the sole discretion of comma. By accepting this agreement, you grant an irrevocable, perpetual, worldwide right to comma for the use of this data.
+## クレジット
+
+comma.ai の openpilot、sunnypilot、MVL の Honda フォークの成果の上に成り立っている。
 
 ## Licensing
 
@@ -47,28 +50,3 @@ The original openpilot license notice, including comma.ai’s indemnification an
 > NO WARRANTY EXPRESSED OR IMPLIED.**
 
 For full license terms, please see the [`LICENSE`](LICENSE) file.
-
-## 💰 Support sunnypilot
-If you find any of the features useful, consider becoming a [sponsor on GitHub](https://github.com/sponsors/sunnyhaibin) to support future feature development and improvements.
-
-
-By becoming a sponsor, you will gain access to exclusive content, early access to new features, and the opportunity to directly influence the project's development.
-
-
-<h3>GitHub Sponsor</h3>
-
-<a href="https://github.com/sponsors/sunnyhaibin">
-  <img src="https://user-images.githubusercontent.com/47793918/244135584-9800acbd-69fd-4b2b-bec9-e5fa2d85c817.png" alt="Become a Sponsor" width="300" style="max-width: 100%; height: auto;">
-</a>
-<br>
-
-<h3>PayPal</h3>
-
-<a href="https://paypal.me/sunnyhaibin0850" target="_blank">
-<img src="https://www.paypalobjects.com/en_US/i/btn/btn_donateCC_LG.gif" alt="PayPal this" title="PayPal - The safer, easier way to pay online!" border="0" />
-</a>
-<br></br>
-
-Your continuous love and support are greatly appreciated! Enjoy 🥰
-
-<span>-</span> Jason, Founder of sunnypilot
