@@ -107,6 +107,11 @@ function launch {
   # write tmux scrollback to a file
   tmux capture-pane -pq -S-1000 > /tmp/launch_log
 
+  # Muse Pilot: Tailscale のログイン状態を /data に固定する（失敗しても起動は止めない）
+  if [ -x "$DIR/system/tailscale/ensure_tailscale.sh" ]; then
+    "$DIR/system/tailscale/ensure_tailscale.sh" || true
+  fi
+
   # start manager
   cd system/manager
   if [ ! -f $DIR/prebuilt ]; then
