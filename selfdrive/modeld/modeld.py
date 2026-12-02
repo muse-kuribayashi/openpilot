@@ -32,7 +32,9 @@ from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 PROCESS_NAME = "selfdrive.modeld.modeld"
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
-LAT_SMOOTH_SECONDS = 0.0
+LAT_SMOOTH_SECONDS = 1.0  # N-BOX: was 0.0 (no smoothing). Model desired curvature carries a slow
+                          # 12-19 s wander that the angle/PID loop tracks faithfully (measured
+                          # 2026-12-03 commute logs); smooth the command at its source.
 LONG_SMOOTH_SECONDS = 0.3
 MIN_LAT_CONTROL_SPEED = 0.3
 
