@@ -143,11 +143,11 @@ msgstr "言語を変更"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Changing this setting will restart sunnypilot if the car is powered on."
-msgstr ""
+msgstr "この設定を変更すると、車両の電源が入っている場合は sunnypilot が再起動します。"
 
 #: system/ui/sunnypilot/widgets/sunnylink_pairing_dialog.py
 msgid "Choose your sponsorship tier and confirm your support"
-msgstr ""
+msgstr "スポンサーシップの tier を選んで支援を確定してください"
 
 #: openpilot/selfdrive/ui/widgets/pairing_dialog.py
 msgid "Click \"add new device\" and scan the QR code on the right"
@@ -171,7 +171,7 @@ msgstr "拒否する"
 
 #: openpilot/selfdrive/ui/layouts/onboarding.py
 msgid "Decline, uninstall sunnypilot"
-msgstr ""
+msgstr "同意せず、sunnypilot をアンインストール"
 
 #: openpilot/selfdrive/ui/layouts/settings/settings.py
 msgid "Developer"
@@ -235,7 +235,7 @@ msgstr "実験モードON"
 
 #: system/ui/sunnypilot/widgets/sunnylink_pairing_dialog.py
 msgid "Early Access: Become a sunnypilot Sponsor"
-msgstr ""
+msgstr "早期アクセス: sunnypilot のスポンサーになる"
 
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
@@ -264,15 +264,15 @@ msgstr "テザリングを有効化"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Enable driver monitoring even when sunnypilot is not engaged."
-msgstr ""
+msgstr "sunnypilot が作動していないときもドライバー監視を有効にします。"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Enable sunnypilot"
-msgstr ""
+msgstr "sunnypilot を有効化"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "Enable the sunnypilot longitudinal control (alpha) toggle to allow Experimental mode."
-msgstr ""
+msgstr "実験モードを使うには、sunnypilot 縦制御（アルファ）のトグルを有効にしてください。"
 
 #: system/ui/widgets/network.py
 msgid "Enter APN"
@@ -292,7 +292,7 @@ msgstr "パスワードを入力"
 
 #: system/ui/sunnypilot/widgets/tree_dialog.py
 msgid "Enter search query"
-msgstr ""
+msgstr "検索ワードを入力"
 
 #: openpilot/selfdrive/ui/widgets/ssh_key.py
 msgid "Enter your GitHub username"
@@ -328,7 +328,7 @@ msgstr "Firehoseモード"
 
 #: system/ui/sunnypilot/widgets/sunnylink_pairing_dialog.py
 msgid "Follow the prompts to complete the pairing process"
-msgstr ""
+msgstr "画面の案内に従ってペアリングを完了してください"
 
 #: system/ui/widgets/network.py
 msgid "Forget"
@@ -364,7 +364,7 @@ msgstr "IPアドレス"
 
 #: system/ui/sunnypilot/widgets/sunnylink_pairing_dialog.py
 msgid "If sponsorship status was not updated, please contact a moderator on the community forum at https://community.sunnypilot.ai"
-msgstr ""
+msgstr "スポンサー状態が更新されない場合は、コミュニティフォーラム https://community.sunnypilot.ai でモデレーターに連絡してください"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "Install Update"
@@ -372,7 +372,7 @@ msgstr "アップデートをインストール"
 
 #: system/ui/sunnypilot/widgets/sunnylink_pairing_dialog.py
 msgid "Join our Community Forum at https://community.sunnypilot.ai and reach out to a moderator if you have issues"
-msgstr ""
+msgstr "問題がある場合は、コミュニティフォーラム https://community.sunnypilot.ai でモデレーターに相談してください"
 
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Joystick Debug Mode"
@@ -388,7 +388,7 @@ msgstr "LTE"
 
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Lateral Maneuver Mode"
-msgstr ""
+msgstr "横方向マニューバモード"
 
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "Longitudinal Maneuver Mode"
@@ -466,7 +466,7 @@ msgstr "デバイスをペアリング"
 
 #: system/ui/sunnypilot/widgets/sunnylink_pairing_dialog.py
 msgid "Pair your GitHub account"
-msgstr ""
+msgstr "GitHub アカウントをペアリング"
 
 #: openpilot/selfdrive/ui/widgets/pairing_dialog.py
 msgid "Pair your device to your comma account"
@@ -515,7 +515,7 @@ msgstr "確認"
 
 #: system/ui/sunnypilot/widgets/sunnylink_pairing_dialog.py
 msgid "Re-enter the \"sunnylink\" panel to verify sponsorship status"
-msgstr ""
+msgstr "「sunnylink」パネルを開き直してスポンサー状態を確認してください"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Reboot"
@@ -575,7 +575,7 @@ msgstr "トレーニングガイドを確認"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "Review the rules, features, and limitations of sunnypilot"
-msgstr ""
+msgstr "sunnypilot のルール、機能、制限を確認してください"
 
 #: openpilot/selfdrive/ui/layouts/settings/software.py
 msgid "SELECT"
@@ -587,11 +587,11 @@ msgstr "SSH鍵"
 
 #: system/ui/sunnypilot/widgets/sunnylink_pairing_dialog.py
 msgid "Scan the QR code to login to your GitHub account"
-msgstr ""
+msgstr "QR コードを読み取って GitHub アカウントにログイン"
 
 #: system/ui/sunnypilot/widgets/sunnylink_pairing_dialog.py
 msgid "Scan the QR code to visit sunnyhaibin's GitHub Sponsors page"
-msgstr ""
+msgstr "QR コードを読み取って sunnyhaibin の GitHub Sponsors ページを開く"
 
 #: system/ui/widgets/network.py
 msgid "Scanning Wi-Fi networks..."
@@ -599,7 +599,7 @@ msgstr "Wi‑Fiネットワークを検索中..."
 
 #: system/ui/sunnypilot/widgets/tree_dialog.py
 msgid "Search"
-msgstr ""
+msgstr "検索"
 
 #: system/ui/widgets/option_dialog.py
 msgid "Select"
@@ -703,11 +703,11 @@ msgstr "開始待機中"
 
 #: openpilot/selfdrive/ui/layouts/onboarding.py
 msgid "Welcome to sunnypilot"
-msgstr ""
+msgstr "sunnypilot へようこそ"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "When enabled, pressing the accelerator pedal will disengage sunnypilot."
-msgstr ""
+msgstr "有効にすると、アクセルペダルを踏んだときに sunnypilot が解除されます。"
 
 #: openpilot/selfdrive/ui/layouts/sidebar.py
 msgid "Wi-Fi"
@@ -723,11 +723,11 @@ msgstr "パスワードが違います"
 
 #: openpilot/selfdrive/ui/layouts/onboarding.py
 msgid "You must accept the Terms of Service in order to use sunnypilot."
-msgstr ""
+msgstr "sunnypilot を使うには利用規約への同意が必要です。"
 
 #: openpilot/selfdrive/ui/layouts/onboarding.py
 msgid "You must accept the Terms of Service to use sunnypilot. Read the latest terms at https://sunnypilot.ai/terms before continuing."
-msgstr ""
+msgstr "sunnypilot を使うには利用規約への同意が必要です。続ける前に https://sunnypilot.ai/terms で最新の規約を確認してください。"
 
 #: openpilot/selfdrive/ui/onroad/driver_camera_dialog.py
 msgid "camera starting"
@@ -799,19 +799,19 @@ msgstr "右"
 
 #: openpilot/selfdrive/ui/layouts/settings/developer.py
 msgid "sunnypilot Longitudinal Control (Alpha)"
-msgstr ""
+msgstr "sunnypilot 縦制御（アルファ）"
 
 #: openpilot/selfdrive/ui/onroad/alert_renderer.py
 msgid "sunnypilot Unavailable"
-msgstr ""
+msgstr "sunnypilot は利用できません"
 
 #: openpilot/selfdrive/ui/layouts/settings/toggles.py
 msgid "sunnypilot longitudinal control may come in a future update."
-msgstr ""
+msgstr "sunnypilot 縦制御は将来のアップデートで提供される可能性があります。"
 
 #: openpilot/selfdrive/ui/layouts/settings/device.py
 msgid "sunnypilot requires the device to be mounted within 4° left or right and within 5° up or 9° down."
-msgstr ""
+msgstr "sunnypilot では、本体を左右 4° 以内、上 5°・下 9° 以内に取り付ける必要があります。"
 
 #: system/ui/widgets/network.py
 msgid "unmetered"
@@ -865,4 +865,1412 @@ msgstr "✓ 登録済み"
 #: openpilot/selfdrive/ui/widgets/setup.py
 msgid "🔥 Firehose Mode 🔥"
 msgstr "🔥 Firehoseモード 🔥"
+
+#: selfdrive/ui/mici/layouts/offroad_alerts.py
+msgid "no alerts"
+msgstr "アラートなし"
+
+#: selfdrive/ui/mici/layouts/settings/device.py
+msgid "Please connect to Wi-Fi to complete initial pairing."
+msgstr "初期ペアリングを完了するには Wi-Fi に接続してください。"
+
+#: selfdrive/ui/mici/layouts/settings/device.py
+msgid "Please connect to Wi-Fi to update."
+msgstr "更新するには Wi-Fi に接続してください。"
+
+#: selfdrive/ui/mici/layouts/settings/device.py
+msgid "Device must be registered with the comma.ai backend to pair."
+msgstr "ペアリングするには、本体が comma.ai のバックエンドに登録されている必要があります。"
+
+#: selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "Frequently Asked Questions"
+msgstr "よくある質問"
+
+#: selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "Does it matter how or where I drive?"
+msgstr "運転の仕方や場所は関係ありますか？"
+
+#: selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "Nope, just drive as you normally would."
+msgstr "いいえ、いつも通り運転してください。"
+
+#: selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "Do all of my segments get pulled in Firehose Mode?"
+msgstr "Firehose モードでは全てのセグメントが取り込まれますか？"
+
+#: selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "No, we selectively pull a subset of your segments."
+msgstr "いいえ、セグメントの一部を選んで取り込みます。"
+
+#: selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "What's a good USB-C adapter?"
+msgstr "おすすめの USB-C アダプターは？"
+
+#: selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "Any fast phone or laptop charger should be fine."
+msgstr "高速なスマホ用・ノートPC用の充電器なら問題ありません。"
+
+#: selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "Does it matter which software I run?"
+msgstr "使うソフトウェアは関係ありますか？"
+
+#: selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "Yes, only upstream openpilot (and particular forks) are able to be used for training."
+msgstr "はい、学習に使えるのは上流の openpilot（と一部のフォーク）だけです。"
+
+#: selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "ACTIVE"
+msgstr "有効"
+
+#: selfdrive/ui/mici/layouts/settings/firehose.py
+msgid "INACTIVE: connect to an unmetered network"
+msgstr "無効: 従量制でないネットワークに接続してください"
+
+#: selfdrive/ui/sunnypilot/layouts/onboarding.py
+#: selfdrive/ui/sunnypilot/layouts/settings/settings.py
+#: selfdrive/ui/sunnypilot/mici/layouts/settings.py
+msgid "sunnylink"
+msgstr "sunnylink"
+
+#: selfdrive/ui/sunnypilot/layouts/onboarding.py
+msgid "Disable"
+msgstr "無効化"
+
+#: selfdrive/ui/sunnypilot/layouts/sidebar.py
+msgid "SUNNYLINK"
+msgstr "SUNNYLINK"
+
+#: selfdrive/ui/sunnypilot/layouts/sidebar.py
+msgid "DISABLED"
+msgstr "無効"
+
+#: selfdrive/ui/sunnypilot/layouts/sidebar.py
+msgid "FAULT"
+msgstr "故障"
+
+#: selfdrive/ui/sunnypilot/layouts/sidebar.py
+msgid "REGIST..."
+msgstr "登録中..."
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Intelligent Cruise Button Management is currently unavailable on this platform."
+msgstr "インテリジェント・クルーズボタン管理はこのプラットフォームでは現在利用できません。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Disable the sunnypilot Longitudinal Control (alpha) toggle to allow Intelligent Cruise Button Management."
+msgstr "インテリジェント・クルーズボタン管理を使うには、sunnypilot 縦制御（アルファ）のトグルを無効にしてください。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "sunnypilot Longitudinal Control is the default longitudinal control for this platform."
+msgstr "このプラットフォームでは sunnypilot 縦制御が既定の縦制御です。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Enable custom Short & Long press increments for cruise speed increase/decrease."
+msgstr "クルーズ速度の増減に、短押し・長押しのカスタム刻みを有効にします。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "This feature can only be used with sunnypilot longitudinal control enabled."
+msgstr "この機能は sunnypilot 縦制御が有効な場合にのみ使えます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "This feature is not supported on this platform due to vehicle limitations."
+msgstr "この機能は車両の制限によりこのプラットフォームでは対応していません。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/toyota.py
+msgid "Start the vehicle to check vehicle compatibility."
+msgstr "車両の互換性を確認するには車両を始動してください。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Intelligent Cruise Button Management (ICBM) (Alpha)"
+msgstr "インテリジェント・クルーズボタン管理 (ICBM)（アルファ）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Smart Cruise Control - Vision"
+msgstr "スマートクルーズコントロール - ビジョン"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Use vision path predictions to estimate the appropriate speed to drive through turns ahead."
+msgstr "カメラの進路予測を使って、前方のカーブに適した速度を推定します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Smart Cruise Control - Map"
+msgstr "スマートクルーズコントロール - マップ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Use map data to estimate the appropriate speed to drive through turns ahead."
+msgstr "地図データを使って、前方のカーブに適した速度を推定します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Custom ACC Speed Increments"
+msgstr "ACC 速度刻みのカスタム"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Short Press Increment"
+msgstr "短押しの刻み"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Long Press Increment"
+msgstr "長押しの刻み"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Enable Dynamic Experimental Control"
+msgstr "ダイナミック実験制御を有効化"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+msgid "Enable toggle to allow the model to determine when to use sunnypilot ACC or sunnypilot End to End Longitudinal."
+msgstr "モデルが sunnypilot ACC と sunnypilot エンドツーエンド縦制御のどちらを使うかを判断できるようにするトグルを有効にします。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise.py
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Speed Limit"
+msgstr "制限速度"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/developer.py
+msgid "Show Advanced Controls"
+msgstr "高度な設定を表示"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/developer.py
+msgid "GitHub Runner Service"
+msgstr "GitHub ランナーサービス"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/developer.py
+msgid "Enables or disables the GitHub runner service."
+msgstr "GitHub ランナーサービスを有効/無効にします。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/developer.py
+msgid "copyparty Service"
+msgstr "copyparty サービス"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/developer.py
+msgid "Quickboot Mode"
+msgstr "クイックブートモード"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/developer.py
+msgid "Error Log"
+msgstr "エラーログ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/developer.py
+msgid "View the error log for sunnypilot crashes."
+msgstr "sunnypilot のクラッシュ時のエラーログを表示します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/developer.py
+msgid "Would you like to delete this log?"
+msgstr "このログを削除しますか？"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/developer.py
+msgid "Yes"
+msgstr "はい"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/developer.py
+msgid "No"
+msgstr "いいえ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/developer.py
+msgid "Quickboot mode requires updates to be disabled.<br>Enable 'Disable Updates' in the Software panel first."
+msgstr "クイックブートモードには更新の無効化が必要です。<br>先にソフトウェアパネルで「更新を無効化」を有効にしてください。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Default: Device will boot/wake-up normally & will be ready to engage."
+msgstr "既定: 本体は通常どおり起動/復帰し、作動できる状態になります。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Offroad: Device will be in Always Offroad mode after boot/wake-up."
+msgstr "オフロード: 起動/復帰後は常時オフロードモードになります。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Controls state of the device after boot/sleep."
+msgstr "起動/スリープ後の本体の状態を制御します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Are you sure you want to exit Always Offroad mode?"
+msgstr "常時オフロードモードを終了しますか？"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Are you sure you want to enter Always Offroad mode?"
+msgstr "常時オフロードモードに入りますか？"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Always On"
+msgstr "常時オン"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid " (Default)"
+msgstr "（既定）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Exit Always Offroad"
+msgstr "常時オフロードを終了"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Enable Always Offroad"
+msgstr "常時オフロードを有効化"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "Confirm"
+msgstr "確認"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Max Time Offroad"
+msgstr "オフロード最大時間"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid ""
+"Device will automatically shutdown after set time once the engine is turned off.\n"
+"(30h is the default)"
+msgstr ""
+"エンジンを切ると、設定した時間の経過後に本体が自動でシャットダウンします。\n"
+"（既定は30時間）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Wake Up Behavior"
+msgstr "復帰時の動作"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Quiet Mode"
+msgstr "クワイエットモード"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Driver Camera Preview"
+msgstr "ドライバーカメラのプレビュー"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Training Guide"
+msgstr "学習ガイド"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Onroad Uploads"
+msgstr "走行中アップロード"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Reset Settings"
+msgstr "設定をリセット"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Are you sure you want to reset all sunnypilot settings to default? Once the settings are reset, there is no going back."
+msgstr "sunnypilot の全設定を既定に戻しますか？リセットすると元には戻せません。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Disengage to Enter Always Offroad Mode"
+msgstr "常時オフロードモードに入るには解除してください"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "m"
+msgstr "分"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "h"
+msgstr "時間"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+#: selfdrive/ui/sunnypilot/layouts/settings/display.py
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/torque_settings.py
+msgid "Default"
+msgstr "既定"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "Offroad"
+msgstr "オフロード"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/device.py
+msgid "The reset cannot be undone. You have been warned."
+msgstr "リセットは取り消せません。ご注意ください。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/display.py
+msgid "Auto (Default)"
+msgstr "自動（既定）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/display.py
+msgid "Auto (Dark)"
+msgstr "自動（ダーク）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/display.py
+msgid "Screen Off"
+msgstr "画面オフ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/display.py
+msgid "Onroad Brightness"
+msgstr "走行中の明るさ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/display.py
+msgid "Onroad Brightness Delay"
+msgstr "走行中の明るさ遅延"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/display.py
+msgid "Interactivity Timeout"
+msgstr "操作タイムアウト"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Model download has started in the background. We suggest resetting calibration. Would you like to do that now?"
+msgstr "モデルのダウンロードをバックグラウンドで開始しました。較正のリセットをおすすめします。今すぐ行いますか？"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Driving Model"
+msgstr "運転モデル"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Vision Model"
+msgstr "ビジョンモデル"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Policy Model"
+msgstr "ポリシーモデル"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Off-Policy Model"
+msgstr "オフポリシーモデル"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "On-Policy Model"
+msgstr "オンポリシーモデル"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Refresh Model List"
+msgstr "モデル一覧を更新"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "REFRESH"
+msgstr "更新"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Cancel Download"
+msgstr "ダウンロードをキャンセル"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Adjust Lane Turn Speed"
+msgstr "レーンターンの速度を調整"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Set the maximum speed for lane turn desires. Default is 19 mph."
+msgstr "レーンターンの最大速度を設定します。既定は 19 mph です。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Use Lane Turn Desires"
+msgstr "レーンターン指示を使う"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Adjust Software Delay"
+msgstr "ソフトウェア遅延を調整"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Adjust the software delay when Live Learning Steer Delay is toggled off. The default software delay value is 0.2"
+msgstr "ライブ学習ステア遅延がオフのときのソフトウェア遅延を調整します。既定値は 0.2 です"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Live Learning Steer Delay"
+msgstr "ライブ学習ステア遅延"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "This will delete ALL downloaded models from the cache except the currently active model. Are you sure?"
+msgstr "現在有効なモデルを除き、ダウンロード済みモデルを全てキャッシュから削除します。よろしいですか？"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Clear Cache"
+msgstr "キャッシュをクリア"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Select a Model"
+msgstr "モデルを選択"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Current Model"
+msgstr "現在のモデル"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Clear Model Cache"
+msgstr "モデルキャッシュをクリア"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Only available when vehicle is off, or always offroad mode is on"
+msgstr "車両がオフのとき、または常時オフロードモードがオンのときのみ利用できます"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "CLEAR"
+msgstr "クリア"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Live Steer Delay:"
+msgstr "ライブステア遅延:"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Actuator Delay:"
+msgstr "アクチュエータ遅延:"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Software Delay:"
+msgstr "ソフトウェア遅延:"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Total Delay:"
+msgstr "合計遅延:"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "Fetching Latest Models"
+msgstr "最新モデルを取得中"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/models.py
+msgid "ready"
+msgstr "準備完了"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/network.py
+msgid "Scan"
+msgstr "スキャン"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/network.py
+msgid "Scanning..."
+msgstr "スキャン中..."
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "Mapd Version"
+msgstr "Mapd バージョン"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "Downloaded Maps"
+msgstr "ダウンロード済みマップ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "Downloading Map"
+msgstr "マップをダウンロード中"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "Database Update"
+msgstr "データベース更新"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "Country"
+msgstr "国"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "State"
+msgstr "州"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "DELETE"
+msgstr "削除"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid ""
+"This will delete ALL downloaded maps\n"
+"\n"
+"Are you sure you want to delete all maps?"
+msgstr ""
+"ダウンロード済みの全てのマップを削除します\n"
+"\n"
+"全てのマップを削除しますか？"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "Yes, delete all maps"
+msgstr "はい、全てのマップを削除"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "This will start the download process and it might take a while to complete."
+msgstr "ダウンロードを開始します。完了まで時間がかかる場合があります。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "Start Download"
+msgstr "ダウンロード開始"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "FETCHING..."
+msgstr "取得中..."
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "Error: Invalid download. Retry."
+msgstr "エラー: ダウンロードが不正です。再試行してください。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "Downloading Maps..."
+msgstr "マップをダウンロード中..."
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "Last checked {}"
+msgstr "最終確認 {}"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/osm.py
+msgid "All states (~6.0 GB)"
+msgstr "全ての州（約 6.0 GB）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/settings.py
+msgid "Models"
+msgstr "モデル"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/settings.py
+msgid "Steering"
+msgstr "ステアリング"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/settings.py
+msgid "Cruise"
+msgstr "クルーズ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/settings.py
+msgid "Visuals"
+msgstr "表示"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/settings.py
+msgid "Display"
+msgstr "表示"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/settings.py
+msgid "OSM"
+msgstr "OSM"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/settings.py
+msgid "Trips"
+msgstr "トリップ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/settings.py
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "Vehicle"
+msgstr "車両"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/software.py
+msgid "When enabled, automatic software updates will be off.<br><b>This requires a reboot to take effect.</b>"
+msgstr "有効にすると、ソフトウェアの自動更新がオフになります。<br><b>反映には再起動が必要です。</b>"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/software.py
+msgid "Please enable \"Always Offroad\" mode or turn off the vehicle to adjust these toggles."
+msgstr "これらのトグルを調整するには「常時オフロード」モードを有効にするか、車両の電源を切ってください。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/software.py
+msgid "System reboot required for changes to take effect. Reboot now?"
+msgstr "変更を反映するにはシステムの再起動が必要です。今すぐ再起動しますか？"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/software.py
+msgid "Disable Updates"
+msgstr "更新を無効化"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "This platform supports limited MADS settings."
+msgstr "このプラットフォームは一部の MADS 設定のみに対応しています。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "This platform supports all MADS settings."
+msgstr "このプラットフォームは全ての MADS 設定に対応しています。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Modular Assistive Driving System (MADS)"
+msgstr "モジュラー運転支援システム (MADS)"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Customize MADS"
+msgstr "MADS をカスタマイズ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Customize Lane Change"
+msgstr "車線変更をカスタマイズ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Pause lateral control with blinker when traveling below the desired speed selected."
+msgstr "選択した速度未満で走行中、ウインカー点滅時に横制御を一時停止します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Pause Lateral Control with Blinker"
+msgstr "ウインカーで横制御を一時停止"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Minimum Speed to Pause Lateral Control"
+msgstr "横制御を一時停止する最低速度"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Post-Blinker Delay"
+msgstr "ウインカー後の遅延"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Delay before lateral control resumes after the turn signal ends."
+msgstr "ウインカーが終わってから横制御が再開するまでの遅延。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Enforce Torque Lateral Control"
+msgstr "トルク横制御を強制"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Enable this to enforce sunnypilot to steer with Torque lateral control."
+msgstr "sunnypilot の操舵をトルク横制御に強制します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Customize Torque Params"
+msgstr "トルクパラメータをカスタマイズ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering.py
+msgid "Neural Network Lateral Control (NNLC)"
+msgstr "ニューラルネットワーク横制御 (NNLC)"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Welcome back!! We're excited to see you've enabled sunnylink again!"
+msgstr "おかえりなさい！sunnylink を再び有効にしてくれてうれしいです！"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "THANKS ♥"
+msgstr "THANKS ♥"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "SPONSOR"
+msgstr "スポンサー"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Not Sponsor"
+msgstr "スポンサーではありません"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Paired"
+msgstr "ペアリング済み"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Not Paired"
+msgstr "未ペアリング"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "For secure backup, restore, and remote configuration"
+msgstr "安全なバックアップ、復元、リモート設定のため"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Enable sunnylink"
+msgstr "sunnylink を有効化"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "This is the master switch, it will allow you to cutoff any sunnylink requests should you want to do that."
+msgstr "これはマスタースイッチです。sunnylink へのリクエストを全て遮断できます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Sponsor Status"
+msgstr "スポンサー状態"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Become a sponsor of sunnypilot to get early access to sunnylink features when they become available."
+msgstr "sunnypilot のスポンサーになると、sunnylink の新機能へ早期アクセスできます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Pair GitHub Account"
+msgstr "GitHub アカウントをペアリング"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Pair your GitHub account to grant your device sponsor benefits, including API access on sunnylink."
+msgstr "GitHub アカウントをペアリングすると、sunnylink の API アクセスなどスポンサー特典が本体に付与されます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Enable sunnylink uploader (infrastructure test)"
+msgstr "sunnylink アップローダを有効化（インフラテスト）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Backup Settings"
+msgstr "設定をバックアップ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Restore Settings"
+msgstr "設定を復元"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Are you sure you want to backup your current sunnypilot settings?"
+msgstr "現在の sunnypilot 設定をバックアップしますか？"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Are you sure you want to restore the last backed up sunnypilot settings?"
+msgstr "最後にバックアップした sunnypilot 設定を復元しますか？"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid ", but we'll be here when you're ready to come back."
+msgstr "、でも、戻ってきたくなったときはいつでもここにいます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Click the Sponsor button for more details"
+msgstr "詳しくはスポンサーボタンを押してください"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Enable sunnylink uploader to allow sunnypilot to upload your driving data to sunnypilot servers. "
+msgstr "sunnylink アップローダを有効にすると、走行データを sunnypilot のサーバーへアップロードできるようになります。 "
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "(Only for highest tiers, and does NOT bring ANY benefit to you yet. We are just testing data volume.)"
+msgstr "（最上位 tier のみ。現時点ではあなたへの特典は一切ありません。データ量のテストです。）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Not going to lie, it's sad to see you disabled sunnylink"
+msgstr "正直、sunnylink を無効にするのは寂しいです"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Sponsorship isn't required for basic backup/restore"
+msgstr "基本的なバックアップ/復元にスポンサーシップは不要です"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Backup Failed"
+msgstr "バックアップに失敗しました"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Please reboot and try again."
+msgstr "再起動してもう一度お試しください。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Settings backup completed."
+msgstr "設定のバックアップが完了しました。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Restore Failed"
+msgstr "復元に失敗しました"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Unable to restore the settings, try again later."
+msgstr "設定を復元できませんでした。しばらくしてからもう一度お試しください。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "sunnylink Dongle ID not found. "
+msgstr "sunnylink の Dongle ID が見つかりません。 "
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "This may be due to weak internet connection or sunnylink registration issue. "
+msgstr "インターネット接続が弱いか、sunnylink の登録に問題がある可能性があります。 "
+
+#: selfdrive/ui/sunnypilot/layouts/settings/sunnylink.py
+msgid "Settings restored. Confirm to restart the interface."
+msgstr "設定を復元しました。確認すると画面が再起動します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/trips.py
+msgid "KM"
+msgstr "KM"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/trips.py
+msgid "Miles"
+msgstr "マイル"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/trips.py
+msgid "Drives"
+msgstr "ドライブ数"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/trips.py
+msgid "Hours"
+msgstr "時間"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/trips.py
+msgid "ALL TIME"
+msgstr "全期間"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/trips.py
+msgid "PAST WEEK"
+msgstr "過去1週間"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "This feature requires sunnypilot longitudinal control to be available."
+msgstr "この機能には sunnypilot 縦制御が利用できる必要があります。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Display steering arc on the driving screen when lateral control is enabled."
+msgstr "横制御が有効なとき、走行画面にステアリングアークを表示します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Show a timer on the HUD when the car is at a standstill."
+msgstr "停車中に HUD にタイマーを表示します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "For applicable vehicles, always display the true vehicle current speed from wheel speed sensors."
+msgstr "対応車両では、車輪速センサーによる実速度を常に表示します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "When enabled, the speedometer on the onroad screen is not displayed."
+msgstr "有効にすると、走行画面の速度計が表示されなくなります。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "When enabled, visual turn indicators are drawn on the HUD."
+msgstr "有効にすると、HUD にウインカーの表示が描かれます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Show Blind Spot Warnings"
+msgstr "死角警告を表示"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Steering Arc"
+msgstr "ステアリングアーク"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Enable Tesla Rainbow Mode"
+msgstr "テスラ・レインボーモードを有効化"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Enable Standstill Timer"
+msgstr "停車タイマーを有効化"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Display Road Name"
+msgstr "道路名を表示"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Green Traffic Light Alert (Beta)"
+msgstr "青信号アラート（ベータ）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Lead Departure Alert (Beta)"
+msgstr "前車発進アラート（ベータ）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Speedometer: Always Display True Speed"
+msgstr "速度計: 実速度を常に表示"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Speedometer: Hide from Onroad Screen"
+msgstr "速度計: 走行画面で非表示"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Display Turn Signals"
+msgstr "ウインカー表示"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Blinker and Brake Edge Glow"
+msgstr "ウインカー/ブレーキの画面縁グロー"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Real-time Acceleration Bar"
+msgstr "リアルタイム加速度バー"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Display Metrics Below Chevron"
+msgstr "シェブロンの下に指標を表示"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Developer UI"
+msgstr "開発者 UI"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Display real-time parameters and metrics from various sources."
+msgstr "各ソースのリアルタイムパラメータと指標を表示します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/lane_change_settings.py
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/hyundai.py
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Off"
+msgstr "オフ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Distance"
+msgstr "距離"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Speed"
+msgstr "速度"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Time"
+msgstr "時間"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "All"
+msgstr "全て"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Bottom"
+msgstr "下"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Right"
+msgstr "右"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/visuals.py
+msgid "Right & Bottom"
+msgstr "右と下"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_policy.py
+msgid "Car Only"
+msgstr "車両のみ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_policy.py
+msgid "Map Only"
+msgstr "マップのみ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_policy.py
+msgid "Car First"
+msgstr "車両優先"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_policy.py
+msgid "Map First"
+msgstr "マップ優先"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_policy.py
+msgid "Combined"
+msgstr "組み合わせ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_policy.py
+msgid "Car Only: Use Speed Limit data only from Car"
+msgstr "車両のみ: 制限速度データは車両のものだけを使います"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_policy.py
+msgid "Map Only: Use Speed Limit data only from OpenStreetMaps"
+msgstr "マップのみ: 制限速度データは OpenStreetMaps のものだけを使います"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_policy.py
+msgid "Car First: Use Speed Limit data from Car if available, else use from OpenStreetMaps"
+msgstr "車両優先: 車両の制限速度データがあればそれを使い、なければ OpenStreetMaps を使います"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_policy.py
+msgid "Map First: Use Speed Limit data from OpenStreetMaps if available, else use from Car"
+msgstr "マップ優先: OpenStreetMaps の制限速度データがあればそれを使い、なければ車両のものを使います"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_policy.py
+msgid "Combined: Use combined Speed Limit data from Car & OpenStreetMaps"
+msgstr "組み合わせ: 車両と OpenStreetMaps の制限速度データを組み合わせて使います"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_policy.py
+msgid "Speed Limit Source"
+msgstr "制限速度のソース"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Info"
+msgstr "情報"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Warning"
+msgstr "警告"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Assist"
+msgstr "アシスト"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "None"
+msgstr "なし"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Fixed"
+msgstr "固定"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "%"
+msgstr "%"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Off: Disables the Speed Limit functions."
+msgstr "オフ: 制限速度機能を無効にします。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Information: Displays the current road's speed limit."
+msgstr "情報: 現在の道路の制限速度を表示します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Warning: Provides a warning when exceeding the current road's speed limit."
+msgstr "警告: 現在の道路の制限速度を超えると警告します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Assist: Adjusts the vehicle's cruise speed based on the current road's speed limit when operating the +/- buttons."
+msgstr "アシスト: +/- ボタンの操作時に、現在の道路の制限速度に合わせてクルーズ速度を調整します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "None: No Offset"
+msgstr "なし: オフセットなし"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Fixed: Adds a fixed offset [Speed Limit + Offset]"
+msgstr "固定: 固定オフセットを加えます [制限速度 + オフセット]"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Percent: Adds a percent offset [Speed Limit + (Offset % Speed Limit)]"
+msgstr "パーセント: 割合オフセットを加えます [制限速度 + (オフセット % × 制限速度)]"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Customize Source"
+msgstr "ソースをカスタマイズ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/cruise_sub_layouts/speed_limit_settings.py
+msgid "Speed Limit Offset"
+msgstr "制限速度オフセット"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/lane_change_settings.py
+msgid "Auto Lane Change by Blinker"
+msgstr "ウインカーによる自動車線変更"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/lane_change_settings.py
+msgid "Auto Lane Change: Delay with Blind Spot"
+msgstr "自動車線変更: 死角がある場合は遅らせる"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/lane_change_settings.py
+msgid "Nudge"
+msgstr "ナッジあり"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/lane_change_settings.py
+msgid "Nudgeless"
+msgstr "ナッジなし"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/lane_change_settings.py
+msgid "s"
+msgstr "秒"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Note: For vehicles without LFA/LKAS button, disabling this will prevent lateral control engagement."
+msgstr "注意: LFA/LKAS ボタンのない車両では、これを無効にすると横制御が作動しなくなります。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "This feature defaults to OFF, and does not allow selection due to vehicle limitations."
+msgstr "この機能は車両の制限により既定でオフで、変更できません。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "This feature defaults to ON, and does not allow selection due to vehicle limitations."
+msgstr "この機能は車両の制限により既定でオンで、変更できません。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "This platform only supports Disengage mode due to vehicle limitations."
+msgstr "このプラットフォームは車両の制限により解除モードのみ対応しています。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Remain Active"
+msgstr "有効のまま"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Remain Active: ALC will remain active when the brake pedal is pressed."
+msgstr "有効のまま: ブレーキペダルを踏んでも ALC は有効のままになります。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Pause"
+msgstr "一時停止"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Pause: ALC will pause when the brake pedal is pressed."
+msgstr "一時停止: ブレーキペダルを踏むと ALC が一時停止します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Disengage"
+msgstr "解除"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Disengage: ALC will disengage when the brake pedal is pressed."
+msgstr "解除: ブレーキペダルを踏むと ALC が解除されます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Engage lateral and longitudinal control with cruise control engagement."
+msgstr "クルーズコントロールの作動と同時に横・縦制御を作動させます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Note: Once lateral control is engaged via UEM, it will remain engaged until it is manually disabled via the MADS button or car shut off."
+msgstr "注意: UEM で横制御が作動すると、MADS ボタンで手動で無効にするか車両の電源を切るまで、作動したままになります。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Choose how Automatic Lane Centering (ALC) behaves after the brake pedal is manually pressed in sunnypilot."
+msgstr "ブレーキペダルを手動で踏んだ後の自動レーンセンタリング (ALC) の動作を選びます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Toggle with Main Cruise"
+msgstr "メインクルーズと連動"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Unified Engagement Mode (UEM)"
+msgstr "統合エンゲージメントモード (UEM)"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/mads_settings.py
+msgid "Steering Mode on Brake Pedal"
+msgstr "ブレーキペダル時のステアリングモード"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/torque_settings.py
+msgid "Real-Time & Offline"
+msgstr "リアルタイム＆オフライン"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/torque_settings.py
+msgid "Offline Only"
+msgstr "オフラインのみ"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/torque_settings.py
+msgid "Select Torque Control Tune Version"
+msgstr "トルク制御チューンのバージョンを選択"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/torque_settings.py
+msgid "Torque Control Tune Version"
+msgstr "トルク制御チューンのバージョン"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/torque_settings.py
+msgid "Self-Tune"
+msgstr "セルフチューン"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/torque_settings.py
+msgid "Less Restrict Settings for Self-Tune (Beta)"
+msgstr "セルフチューンの制限を緩める（ベータ）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/torque_settings.py
+msgid "Enable Custom Tuning"
+msgstr "カスタムチューニングを有効化"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/torque_settings.py
+msgid "Manual Real-Time Tuning"
+msgstr "手動リアルタイムチューニング"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/torque_settings.py
+msgid "Lateral Acceleration Factor"
+msgstr "横加速度係数"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/steering_sub_layouts/torque_settings.py
+msgid "Friction"
+msgstr "摩擦"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "Unrecognized Vehicle"
+msgstr "認識できない車両"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "Select vehicle to force fingerprint manually."
+msgstr "指紋を手動で強制する車両を選択します。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "Colors represent vehicle fingerprint status:"
+msgstr "色は車両の指紋認識の状態を表します:"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "Select a vehicle"
+msgstr "車両を選択"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "No vehicle selected"
+msgstr "車両が選択されていません"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "Fingerprinted automatically"
+msgstr "自動で指紋認識済み"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "Manually selected fingerprint"
+msgstr "手動で選択した指紋"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "Not fingerprinted or manually selected"
+msgstr "指紋認識も手動選択もされていません"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "This setting will take effect immediately."
+msgstr "この設定はすぐに反映されます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "This setting will take effect once the device enters offroad state."
+msgstr "この設定は本体がオフロード状態になると反映されます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "Search your vehicle"
+msgstr "車両を検索"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/platform_selector.py
+msgid "Enter model year (e.g., 2021) and model (Toyota Corolla):"
+msgstr "年式（例: 2021）と車種（Toyota Corolla）を入力:"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/hyundai.py
+msgid "Dynamic"
+msgstr "ダイナミック"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/hyundai.py
+msgid "Predictive"
+msgstr "予測型"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/hyundai.py
+msgid "Custom Longitudinal Tuning"
+msgstr "縦制御チューニングのカスタム"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/hyundai.py
+msgid "Your vehicle will use the Default longitudinal tuning."
+msgstr "既定の縦制御チューニングを使います。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/hyundai.py
+msgid "Your vehicle will use the Dynamic longitudinal tuning."
+msgstr "ダイナミック縦制御チューニングを使います。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/hyundai.py
+msgid "Your vehicle will use the Predictive longitudinal tuning."
+msgstr "予測型の縦制御チューニングを使います。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/hyundai.py
+msgid "This feature is unavailable while the car is onroad."
+msgstr "車両が走行状態の間、この機能は利用できません。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/hyundai.py
+msgid "This feature is unavailable because sunnypilot Longitudinal Control (Alpha) is not enabled."
+msgstr "sunnypilot 縦制御（アルファ）が有効でないため、この機能は利用できません。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/subaru.py
+msgid "Stop and Go (Beta)"
+msgstr "ストップ＆ゴー（ベータ）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/subaru.py
+msgid "Stop and Go for Manual Parking Brake (Beta)"
+msgstr "手動パーキングブレーキ用ストップ＆ゴー（ベータ）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/subaru.py
+msgid "This feature is currently not available on this platform."
+msgstr "この機能はこのプラットフォームでは現在利用できません。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/subaru.py
+msgid "Experimental feature to enable auto-resume during stop-and-go for certain supported Subaru platforms."
+msgstr "対応する一部の Subaru プラットフォームで、ストップ＆ゴー時の自動再発進を有効にする実験機能。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/subaru.py
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/tesla.py
+msgid "Enable \"Always Offroad\" in Device panel, or turn vehicle off to toggle."
+msgstr "切り替えるには、デバイスパネルで「常時オフロード」を有効にするか、車両の電源を切ってください。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/tesla.py
+msgid "Cooperative Steering (Beta)"
+msgstr "協調ステアリング（ベータ）"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/tesla.py
+msgid "Allows the driver to provide limited steering input while openpilot is engaged."
+msgstr "openpilot 作動中でも、ドライバーが限定的にステアリング入力できます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/toyota.py
+msgid "sunnypilot Longitudinal Control must be available and enabled for your vehicle to use this feature."
+msgstr "この機能を使うには、お使いの車両で sunnypilot 縦制御が利用可能かつ有効である必要があります。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/toyota.py
+msgid "sunnypilot will not take over control of gas and brakes. Factory Toyota longitudinal control will be used."
+msgstr "sunnypilot はアクセルとブレーキを制御しません。トヨタ工場出荷の縦制御が使われます。"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/toyota.py
+msgid "Enforce Factory Longitudinal Control"
+msgstr "工場出荷の縦制御を強制"
+
+#: selfdrive/ui/sunnypilot/layouts/settings/vehicle/brands/toyota.py
+msgid "Stop and Go Hack (Alpha)"
+msgstr "ストップ＆ゴーハック（アルファ）"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/models.py
+msgid "active model"
+msgstr "有効なモデル"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/models.py
+msgid "select model"
+msgstr "モデルを選択"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/models.py
+msgid "cancel download"
+msgstr "ダウンロードをキャンセル"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/models.py
+msgid "cache size"
+msgstr "キャッシュサイズ"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/models.py
+msgid "download failed"
+msgstr "ダウンロードに失敗しました"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/models.py
+msgid "error"
+msgstr "エラー"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/models.py
+msgid "downloading"
+msgstr "ダウンロード中"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/models.py
+msgid "progress"
+msgstr "進捗"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/settings.py
+msgid "models"
+msgstr "モデル"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/settings.py
+msgid "slide to exit always offroad"
+msgstr "スライドで常時オフロードを終了"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/settings.py
+msgid "slide to force offroad"
+msgstr "スライドで強制オフロード"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/settings.py
+msgid "disengage to enable always offroad"
+msgstr "常時オフロードを有効にするには解除してください"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "device id"
+msgstr "デバイス ID"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "sponsor tier"
+msgstr "スポンサー tier"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "backup settings"
+msgstr "設定をバックアップ"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "restore settings"
+msgstr "設定を復元"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "slide to restore"
+msgstr "スライドで復元"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "slide to backup"
+msgstr "スライドでバックアップ"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "enable sunnylink"
+msgstr "sunnylink を有効化"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "sunnylink uploader"
+msgstr "sunnylink アップローダ"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "thanks"
+msgstr "ありがとう"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "sponsor"
+msgstr "スポンサー"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "paired"
+msgstr "ペアリング済み"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "pair"
+msgstr "ペアリング"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "no internet"
+msgstr "インターネットなし"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "please connect to WiFi & try again"
+msgstr "Wi-Fi に接続してもう一度お試しください"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "backing up"
+msgstr "バックアップ中"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "sunnylink dongle id not found"
+msgstr "sunnylink の dongle id が見つかりません"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "please reboot & try again"
+msgstr "再起動してもう一度お試しください"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "backup"
+msgstr "バックアップ"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "failed"
+msgstr "失敗"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "restoring"
+msgstr "復元中"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "restore"
+msgstr "復元"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "settings backed up"
+msgstr "設定をバックアップしました"
+
+#: selfdrive/ui/sunnypilot/mici/layouts/sunnylink.py
+msgid "unable to restore"
+msgstr "復元できません"
+
+#: selfdrive/ui/sunnypilot/mici/widgets/sunnylink_pairing_dialog.py
+msgid "pair with sunnylink"
+msgstr "sunnylink とペアリング"
+
+#: selfdrive/ui/sunnypilot/mici/widgets/sunnylink_pairing_dialog.py
+msgid "become a sunnypilot sponsor"
+msgstr "sunnypilot のスポンサーになる"
+
+#: selfdrive/ui/sunnypilot/onroad/speed_limit.py
+msgid "Near"
+msgstr "近く"
 
