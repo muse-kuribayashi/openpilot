@@ -29,6 +29,12 @@ def _enforce_torque_lateral_control(CP: structs.CarParams, params: Params = None
   if params is None:
     params = Params()
 
+  # local mod (2026-12-03): N-BOX ではトルク制御の強制を常に無効にする。
+  # この車の横制御は実測調整済み PID が唯一の経路で、汎用トルク値への
+  # 差し替えは検証済み設定を黙って無効化してしまうため。
+  if CP.carFingerprint == "HONDA_NBOX_2G":
+    return False
+
   if CP.steerControlType != structs.CarParams.SteerControlType.angle:
     enabled = params.get_bool("EnforceTorqueControl")
 
@@ -72,6 +78,15 @@ def _initialize_torque_lateral_control(CI: CarInterfaceBase, CP: structs.CarPara
 def _cleanup_unsupported_params(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params: Params = None) -> None:
   if params is None:
     params = Params()
+
+  # local mod (2026-12-03): N-BOX では、検証済みの横 PID を差し替える
+  # EnforceTorqueControl と、走行中に実験縦制御へ自動で切り替わる
+  # DynamicExperimentalControl をパラメータごと落とす (この車では使わない)。
+  # card.py の DEC 読み取りは setup_interfaces の後なので、この削除が同一起動内で効く。
+  if CP.carFingerprint == "HONDA_NBOX_2G":
+    cloudlog.warning("HONDA_NBOX_2G: cleaning up EnforceTorqueControl / DynamicExperimentalControl params")
+    params.remove("EnforceTorqueControl")
+    params.remove("DynamicExperimentalControl")
 
   if CP.steerControlType == structs.CarParams.SteerControlType.angle:
     cloudlog.warning("SteerControlType is angle, cleaning up params")
