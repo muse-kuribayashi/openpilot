@@ -3,6 +3,7 @@ import math
 import numpy as np
 
 import cereal.messaging as messaging
+from cereal import log
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -138,9 +139,17 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     if force_slow_decel:
       v_cruise = 0.0
 
-    self.mpc.set_weights(prev_accel_constraint, personality=sm['selfdriveState'].personality)
+    # local mod (2026-12-03): N-BOX では personality を relaxed に固定する。
+    # パラメータ初期化で standard (車間 1.45 秒) へ黙って戻る事故を防ぎ、
+    # Mo の決定した車間 3.0 秒 (relaxed の t_follow) をコード側で保証する。
+    # 画面上の personality 表示はパラメータ由来のままなので、表示と実効が食い違う点に注意。
+    personality = sm['selfdriveState'].personality
+    if self.CP.carFingerprint == "HONDA_NBOX_2G":
+      personality = log.LongitudinalPersonality.relaxed
+
+    self.mpc.set_weights(prev_accel_constraint, personality=personality)
     self.mpc.set_cur_state(self.v_desired_filter.x, self.a_desired)
-    self.mpc.update(sm['radarState'], v_cruise, personality=sm['selfdriveState'].personality)
+    self.mpc.update(sm['radarState'], v_cruise, personality=personality)
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
