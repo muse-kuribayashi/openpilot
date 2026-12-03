@@ -58,6 +58,7 @@ STOP_DISTANCE = 6.0
 CRUISE_MIN_ACCEL = -0.9  # local mod (2026-12-02): gentler cruise decel
 CRUISE_MAX_ACCEL = 1.15  # local mod (2026-12-02): gentler cruise accel
 MIN_X_LEAD_FACTOR = 0.5
+LEAD_CONFIRM_TIME = 1.0  # local mod (2026-12-03): 先行車採用に必要な連続捕捉時間 [s]（点滅対策のヒステリシス、update() 参照）
 
 def get_jerk_factor(personality=log.LongitudinalPersonality.standard):
   if personality==log.LongitudinalPersonality.relaxed:
@@ -242,6 +243,7 @@ class LongitudinalMpc:
     self.last_cloudlog_t = 0
     self.status = False
     self.crash_cnt = 0.0
+    self.lead_confirm_time = [0.0, 0.0]  # local mod (2026-12-03): leadOne/leadTwo の連続捕捉時間 [s]
     self.solution_status = 0
     # timers
     self.solve_time = 0.0
@@ -318,8 +320,19 @@ class LongitudinalMpc:
     v_ego = self.x0[1]
     self.status = radarstate.leadOne.status or radarstate.leadTwo.status
 
-    lead_xv_0 = self.process_lead(radarstate.leadOne)
-    lead_xv_1 = self.process_lead(radarstate.leadTwo)
+    # local mod (2026-12-03): 先行車採用のヒステリシス。
+    # レーダー捕捉が LEAD_CONFIRM_TIME (約1秒) 連続した先行車だけを追従対象 (障害物)
+    # として採用し、遠方の先行車の捕捉点滅で目標速度が引っ張られる波状運転を防ぐ。
+    # 副作用: 本物の割り込みへの追従開始が最大で約1秒遅れる。
+    # FCW 判定は従来どおり未確認の捕捉でも即時に行う (下の lead_xv_0_raw)。
+    for i, lead in enumerate((radarstate.leadOne, radarstate.leadTwo)):
+      self.lead_confirm_time[i] = self.lead_confirm_time[i] + self.dt if lead.status else 0.0
+    lead_0 = radarstate.leadOne if self.lead_confirm_time[0] >= LEAD_CONFIRM_TIME else None
+    lead_1 = radarstate.leadTwo if self.lead_confirm_time[1] >= LEAD_CONFIRM_TIME else None
+
+    lead_xv_0 = self.process_lead(lead_0)
+    lead_xv_1 = self.process_lead(lead_1)
+    lead_xv_0_raw = self.process_lead(radarstate.leadOne)
 
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance
@@ -351,7 +364,7 @@ class LongitudinalMpc:
     self.params[:,5] = LEAD_DANGER_FACTOR
 
     self.run()
-    if (np.any(lead_xv_0[FCW_IDXS,0] - self.x_sol[FCW_IDXS,0] < CRASH_DISTANCE) and
+    if (np.any(lead_xv_0_raw[FCW_IDXS,0] - self.x_sol[FCW_IDXS,0] < CRASH_DISTANCE) and
             radarstate.leadOne.modelProb > 0.9):
       self.crash_cnt += 1
     else:
