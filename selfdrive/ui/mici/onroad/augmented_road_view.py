@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import pyray as rl
 from cereal import car, log
@@ -77,6 +79,14 @@ LEAD_SPEED_MARGIN = 22  # px from the content rect's top-right corner
 LEAD_SPEED_BG = rl.Color(8, 10, 14, 150)
 LEAD_SPEED_BORDER = rl.Color(255, 255, 255, 36)
 LEAD_SPEED_UNIT_COLOR = rl.Color(255, 255, 255, 190)
+# Display smoothing for the chip: the raw radar vLead jitters by a few km/h from frame
+# to frame, which made the number hard to read (Mo, 2026-12-04). The displayed value is
+# exponentially smoothed, refreshed as text at most every UPDATE_INTERVAL, and rounded
+# to whole km/h. A brief loss of the lead (<= HOLD) keeps the last value on screen
+# instead of flickering off. Display only; nothing here feeds control.
+LEAD_SPEED_SMOOTH_TAU = 0.8  # s, exponential smoothing time constant
+LEAD_SPEED_UPDATE_INTERVAL = 0.25  # s, minimum interval between displayed-value updates
+LEAD_SPEED_HOLD = 1.0  # s to keep showing the last value after the lead is lost
 
 
 def _amber_at(u: float) -> tuple[int, int, int]:
@@ -219,6 +229,13 @@ class AugmentedRoadView(CameraView):
     # Lead speed chip fonts
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
     self._font_medium: rl.Font = gui_app.font(FontWeight.MEDIUM)
+
+    # Lead speed chip display state (smoothing / update throttle / hold)
+    self._lead_smooth_ms: float | None = None  # smoothed vLead, m/s
+    self._lead_shown_kmh: int | None = None  # value currently on screen, km/h
+    self._lead_updated_at = 0.0  # rl.get_time() when the shown value last changed
+    self._lead_seen_at: float | None = None  # rl.get_time() when the lead was last tracked
+    self._lead_prev_at: float | None = None  # rl.get_time() of the previous draw call
 
   def is_swiping_left(self) -> bool:
     """Check if currently swiping left (for scroller to disable)."""
@@ -398,10 +415,37 @@ class AugmentedRoadView(CameraView):
     if sm.recv_frame["radarState"] < ui_state.started_frame:
       return
     lead = sm['radarState'].leadOne
-    if not lead.status:
-      return
+    now = rl.get_time()
 
-    num = str(max(0, int(round(lead.vLead * 3.6))))
+    if lead.status:
+      raw = max(0.0, lead.vLead)
+      if self._lead_smooth_ms is None or self._lead_seen_at is None or now - self._lead_seen_at > LEAD_SPEED_HOLD:
+        # Fresh acquisition (or re-acquisition after a real gap): start from the raw value.
+        self._lead_smooth_ms = raw
+        self._lead_shown_kmh = int(round(raw * 3.6))
+        self._lead_updated_at = now
+      else:
+        dt = now - self._lead_prev_at if self._lead_prev_at is not None else 0.0
+        if dt > 0.0:
+          alpha = 1.0 - math.exp(-dt / LEAD_SPEED_SMOOTH_TAU)
+          self._lead_smooth_ms += alpha * (raw - self._lead_smooth_ms)
+        if now - self._lead_updated_at >= LEAD_SPEED_UPDATE_INTERVAL:
+          self._lead_shown_kmh = int(round(self._lead_smooth_ms * 3.6))
+          self._lead_updated_at = now
+      self._lead_seen_at = now
+    else:
+      # Lead lost: hold the last value briefly so the chip doesn't flicker, then hide.
+      if self._lead_seen_at is None or now - self._lead_seen_at > LEAD_SPEED_HOLD:
+        self._lead_smooth_ms = None
+        self._lead_shown_kmh = None
+        self._lead_seen_at = None
+        self._lead_prev_at = now
+        return
+    self._lead_prev_at = now
+
+    if self._lead_shown_kmh is None:
+      return
+    num = str(self._lead_shown_kmh)
     unit = "km/h"
     num_size = measure_text_cached(self._font_bold, num, LEAD_SPEED_NUM_SIZE)
     unit_size = measure_text_cached(self._font_medium, unit, LEAD_SPEED_UNIT_SIZE)
