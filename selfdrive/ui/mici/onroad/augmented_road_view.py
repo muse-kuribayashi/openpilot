@@ -14,6 +14,7 @@ from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, M
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import BounceFilter
+from openpilot.common.params import Params
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
 from openpilot.common.transformations.orientation import rot_from_euler
 from enum import IntEnum
@@ -38,6 +39,16 @@ WIDE_CAM_MAX_SPEED = 5.0  # m/s (10 mph)
 ROAD_CAM_MIN_SPEED = 10  # m/s (25 mph)
 
 CAM_Y_OFFSET = 20
+
+# Blinker / brake edge glow (fork feature): thin gradient bands on the camera-area edges.
+# Orange on the side of the active turn signal; red at the top/bottom while braking.
+# Note: this cereal generation has no carState.brakeLights, so braking is taken from
+# brakePressed (driver pedal) OR aEgo <= -1.0 m/s^2 (covers system braking, e.g. stock ACC).
+EDGE_GLOW_DEPTH = 26  # px, fade distance from the edge
+EDGE_GLOW_ORANGE = rl.Color(0xFF, 0x8C, 0x00, 0xC8)
+EDGE_GLOW_RED = rl.Color(0xFF, 0x1E, 0x1E, 0xC8)
+EDGE_GLOW_CLEAR = rl.Color(0, 0, 0, 0)
+EDGE_GLOW_BRAKE_AEGO = -1.0  # m/s^2
 
 
 class BookmarkIcon(Widget):
@@ -162,6 +173,11 @@ class AugmentedRoadView(CameraView):
 
     self._fade_texture = gui_app.texture("icons_mici/onroad/onroad_fade.png")
 
+    # Blinker / brake edge glow (fork feature, param BlinkerBrakeEdgeGlow, default on)
+    self._edge_glow_params = Params()
+    self._edge_glow_enabled = True
+    self._edge_glow_checked_at = 0.0
+
   def is_swiping_left(self) -> bool:
     """Check if currently swiping left (for scroller to disable)."""
     return self._bookmark_icon.is_swiping_left()
@@ -241,11 +257,42 @@ class AugmentedRoadView(CameraView):
     # End clipping region
     rl.end_scissor_mode()
 
+    # Blinker / brake edge glow (drawn over the camera area edges, under the ball/bookmark)
+    self._draw_signal_edges()
+
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
     self._confidence_ball.render(self.rect)
 
     self._bookmark_icon.render(self.rect)
+
+  def _draw_signal_edges(self):
+    # Param is re-read about once a second; any failure keeps the default (on).
+    now = rl.get_time()
+    if now - self._edge_glow_checked_at > 1.0:
+      self._edge_glow_checked_at = now
+      try:
+        self._edge_glow_enabled = self._edge_glow_params.get_bool("BlinkerBrakeEdgeGlow")
+      except Exception:
+        self._edge_glow_enabled = True
+    if not self._edge_glow_enabled:
+      return
+
+    sm = ui_state.sm
+    if sm.recv_frame["carState"] < ui_state.started_frame:
+      return
+    cs = sm['carState']
+
+    r = self._content_rect
+    x, y, w, h = int(r.x), int(r.y), int(r.width), int(r.height)
+    d = EDGE_GLOW_DEPTH
+    if cs.leftBlinker:
+      rl.draw_rectangle_gradient_h(x, y, d, h, EDGE_GLOW_ORANGE, EDGE_GLOW_CLEAR)
+    if cs.rightBlinker:
+      rl.draw_rectangle_gradient_h(x + w - d, y, d, h, EDGE_GLOW_CLEAR, EDGE_GLOW_ORANGE)
+    if cs.brakePressed or cs.aEgo <= EDGE_GLOW_BRAKE_AEGO:
+      rl.draw_rectangle_gradient_v(x, y, w, d, EDGE_GLOW_RED, EDGE_GLOW_CLEAR)
+      rl.draw_rectangle_gradient_v(x, y + h - d, w, d, EDGE_GLOW_CLEAR, EDGE_GLOW_RED)
 
   def _switch_stream_if_needed(self, sm):
     if sm['selfdriveState'].experimentalMode and WIDE_CAM in self.available_streams:

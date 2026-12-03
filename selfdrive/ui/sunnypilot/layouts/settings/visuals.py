@@ -87,6 +87,12 @@ class VisualsLayout(Widget):
         tr("When enabled, visual turn indicators are drawn on the HUD."),
         None,
       ),
+      "BlinkerBrakeEdgeGlow": (
+        lambda: tr("Blinker and Brake Edge Glow"),
+        tr("Light up the edges of the driving screen: orange on the side of the active turn signal, " +
+           "and red at the top and bottom while braking."),
+        None,
+      ),
       "RocketFuel": (
         lambda: tr("Real-time Acceleration Bar"),
         tr("Show an indicator on the left side of the screen to display real-time vehicle acceleration and deceleration. " +
