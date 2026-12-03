@@ -73,6 +73,11 @@ class FrameMeta:
       self.frame_id, self.timestamp_sof, self.timestamp_eof = vipc.frame_id, vipc.timestamp_sof, vipc.timestamp_eof
 
 
+# Muse Pilot (N-BOX): floor for lateral desired-curvature smoothing.
+# Keep in sync with LAT_SMOOTH_SECONDS in selfdrive/modeld/modeld.py.
+FORK_LAT_SMOOTH_SECONDS = 1.0
+
+
 class ModelState(ModelStateBase):
   inputs: dict[str, np.ndarray]
   prev_desire: np.ndarray
@@ -90,6 +95,13 @@ class ModelState(ModelStateBase):
 
     self.LAT_SMOOTH_SECONDS = float(overrides.get('lat', ".0"))
     self.LONG_SMOOTH_SECONDS = float(overrides.get('long', ".0"))
+    # Muse Pilot (N-BOX): downloaded bundles ship lat overrides tuned for
+    # other cars (0.0-0.1 s). Without this floor, swapping the model would
+    # silently drop the fork's fix for the measured slow lateral sway
+    # (12-19 s band, peak 13.8 s, commute logs 2026-12-03). The floor keeps
+    # smoothing an independent knob across model swaps; the model's own
+    # value still wins whenever it is larger.
+    self.LAT_SMOOTH_SECONDS = max(self.LAT_SMOOTH_SECONDS, FORK_LAT_SMOOTH_SECONDS)
     self.MIN_LAT_CONTROL_SPEED = 0.3
     self.PLANPLUS_CONTROL: float = 1.0
 
