@@ -44,11 +44,35 @@ CAM_Y_OFFSET = 20
 # Orange on the side of the active turn signal; red at the top/bottom while braking.
 # Note: this cereal generation has no carState.brakeLights, so braking is taken from
 # brakePressed (driver pedal) OR aEgo <= -1.0 m/s^2 (covers system braking, e.g. stock ACC).
-EDGE_GLOW_DEPTH = 26  # px, fade distance from the edge
-EDGE_GLOW_ORANGE = rl.Color(0xFF, 0x8C, 0x00, 0xC8)
+EDGE_GLOW_DEPTH = 26  # px, fade distance from the edge (core layer)
 EDGE_GLOW_RED = rl.Color(0xFF, 0x1E, 0x1E, 0xC8)
 EDGE_GLOW_CLEAR = rl.Color(0, 0, 0, 0)
 EDGE_GLOW_BRAKE_AEGO = -1.0  # m/s^2
+
+# Blinker glow animation. Note: on this car carState.leftBlinker/rightBlinker carry the
+# stalk state only (measured in the 2026-12-03 logs: on-runs of 2.5-211 s, no toggling),
+# so the lamp flash itself is not visible to the UI. The glow therefore runs its own
+# flash cycle while the stalk is held: each cycle a wave of light spreads from the
+# vertical centre of the edge out to both ends (ease-out), holds, then fades smoothly.
+# 0.72 s is ~83 flashes/min, a typical rate for this class of car.
+EDGE_GLOW_BLINK_PERIOD = 0.72  # s per flash cycle
+EDGE_GLOW_BLINK_EXPAND = 0.34  # s for the wave to travel from centre to the ends
+EDGE_GLOW_BLINK_HOLD_END = 0.42  # s; after this the flash fades out until the period ends
+EDGE_GLOW_RELEASE = 0.18  # s fade-out tail after the stalk is released
+EDGE_GLOW_SEGMENTS = 26  # vertical bands per edge (kept low: a few hundred rects/frame max)
+EDGE_GLOW_LAYERS = ((2.3, 0.16), (1.5, 0.32), (1.0, 0.85))  # (depth multiplier, alpha) halo -> core
+# Amber ramp along the edge: bright near the centre, deep orange toward the ends.
+EDGE_GLOW_AMBER_HOT = (255, 219, 128)
+EDGE_GLOW_AMBER_MID = (255, 166, 44)
+EDGE_GLOW_AMBER_DEEP = (255, 108, 8)
+
+
+def _amber_at(u: float) -> tuple[int, int, int]:
+  if u < 0.5:
+    a, b, t = EDGE_GLOW_AMBER_HOT, EDGE_GLOW_AMBER_MID, u * 2.0
+  else:
+    a, b, t = EDGE_GLOW_AMBER_MID, EDGE_GLOW_AMBER_DEEP, (u - 0.5) * 2.0
+  return (int(a[0] + (b[0] - a[0]) * t), int(a[1] + (b[1] - a[1]) * t), int(a[2] + (b[2] - a[2]) * t))
 
 
 class BookmarkIcon(Widget):
@@ -177,6 +201,8 @@ class AugmentedRoadView(CameraView):
     self._edge_glow_params = Params()
     self._edge_glow_enabled = True
     self._edge_glow_checked_at = 0.0
+    # Per-side blinker animation state: t0 = flash-cycle origin, off_t = release time.
+    self._blinker_anim = {"left": {"t0": None, "off_t": None}, "right": {"t0": None, "off_t": None}}
 
   def is_swiping_left(self) -> bool:
     """Check if currently swiping left (for scroller to disable)."""
@@ -286,13 +312,67 @@ class AugmentedRoadView(CameraView):
     r = self._content_rect
     x, y, w, h = int(r.x), int(r.y), int(r.width), int(r.height)
     d = EDGE_GLOW_DEPTH
-    if cs.leftBlinker:
-      rl.draw_rectangle_gradient_h(x, y, d, h, EDGE_GLOW_ORANGE, EDGE_GLOW_CLEAR)
-    if cs.rightBlinker:
-      rl.draw_rectangle_gradient_h(x + w - d, y, d, h, EDGE_GLOW_CLEAR, EDGE_GLOW_ORANGE)
+    self._draw_blinker_edge("left", cs.leftBlinker, now, x, y, w, h, d)
+    self._draw_blinker_edge("right", cs.rightBlinker, now, x, y, w, h, d)
     if cs.brakePressed or cs.aEgo <= EDGE_GLOW_BRAKE_AEGO:
       rl.draw_rectangle_gradient_v(x, y, w, d, EDGE_GLOW_RED, EDGE_GLOW_CLEAR)
       rl.draw_rectangle_gradient_v(x, y + h - d, w, d, EDGE_GLOW_CLEAR, EDGE_GLOW_RED)
+
+  def _draw_blinker_edge(self, side: str, active: bool, now: float, x: int, y: int, w: int, h: int, d: int):
+    st = self._blinker_anim[side]
+    if active:
+      if st["t0"] is None:
+        st["t0"] = now
+      st["off_t"] = None
+      t_ref, scale = now, 1.0
+    else:
+      if st["t0"] is None:
+        return
+      if st["off_t"] is None:
+        st["off_t"] = now
+      dt = now - st["off_t"]
+      if dt >= EDGE_GLOW_RELEASE:
+        st["t0"] = None
+        st["off_t"] = None
+        return
+      t_ref, scale = st["off_t"], 1.0 - dt / EDGE_GLOW_RELEASE
+
+    phase = (t_ref - st["t0"]) % EDGE_GLOW_BLINK_PERIOD
+    # Wavefront travels centre -> ends with an ease-out cubic. It overshoots to 1.22 so
+    # that, once arrived, the whole edge (u up to 1.0) is fully lit behind the soft edge.
+    p = min(phase / EDGE_GLOW_BLINK_EXPAND, 1.0)
+    front = 1.22 * (1.0 - (1.0 - p) ** 3)
+    # Cycle envelope: full brightness until HOLD_END, then a smoothstep fade to the period end.
+    if phase <= EDGE_GLOW_BLINK_HOLD_END:
+      env = 1.0
+    else:
+      q = (phase - EDGE_GLOW_BLINK_HOLD_END) / (EDGE_GLOW_BLINK_PERIOD - EDGE_GLOW_BLINK_HOLD_END)
+      env = 1.0 - q * q * (3.0 - 2.0 * q)
+    env *= scale
+    if env <= 0.01 or front <= 0.0:
+      return
+
+    seg_h = h / EDGE_GLOW_SEGMENTS
+    half = h / 2.0
+    for i in range(EDGE_GLOW_SEGMENTS):
+      sy = y + i * seg_h
+      u = abs((sy + seg_h / 2.0) - (y + half)) / half  # 0 at centre, 1 at the ends
+      # Lit behind the wavefront, with a soft 0.22-wide leading edge.
+      b = max(0.0, min(1.0, (front - u) / 0.22))
+      if b <= 0.01:
+        continue
+      col = _amber_at(u)
+      a = b * env
+      for depth_mul, layer_alpha in EDGE_GLOW_LAYERS:
+        alpha = int(255 * a * layer_alpha)
+        if alpha <= 0:
+          continue
+        c_edge = rl.Color(col[0], col[1], col[2], alpha)
+        depth = int(d * depth_mul)
+        if side == "left":
+          rl.draw_rectangle_gradient_h(x, int(sy), depth, int(seg_h) + 1, c_edge, EDGE_GLOW_CLEAR)
+        else:
+          rl.draw_rectangle_gradient_h(x + w - depth, int(sy), depth, int(seg_h) + 1, EDGE_GLOW_CLEAR, c_edge)
 
   def _switch_stream_if_needed(self, sm):
     if sm['selfdriveState'].experimentalMode and WIDE_CAM in self.available_streams:
