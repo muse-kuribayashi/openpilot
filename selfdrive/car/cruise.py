@@ -144,6 +144,10 @@ class VCruiseHelper(VCruiseHelperSP):
       return
 
     initial_experimental_mode = experimental_mode and not dynamic_experimental_control
+    if self.CP.carFingerprint == "HONDA_NBOX_2G":
+      # local mod (2026-12-03): N-BOX では実験モードでも初期設定速度の下限を通常値 (40) にする。
+      # 既定の実験モード初期値 105 km/h は市街地で踏むと危険なため、この車では無効化する。
+      initial_experimental_mode = False
     initial = V_CRUISE_INITIAL_EXPERIMENTAL_MODE if initial_experimental_mode else V_CRUISE_INITIAL
 
     if any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and self.v_cruise_initialized:
