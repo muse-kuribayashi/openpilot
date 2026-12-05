@@ -243,4 +243,21 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
       AlertStatus.normal, AlertSize.none,
       Priority.MID, VisualAlert.none, AudibleAlert.prompt, 3.),
   },
+
+  # Muse Pilot for N-BOX: per-alert voice prompts replacing the shared e2eChime sound
+  EventNameSP.greenLightChime: {
+    ET.PERMANENT: Alert(
+      "",
+      "",
+      AlertStatus.normal, AlertSize.none,
+      Priority.MID, VisualAlert.none, AudibleAlertSP.promptGreenLight, 3.),
+  },
+
+  EventNameSP.leadDepartChime: {
+    ET.PERMANENT: Alert(
+      "",
+      "",
+      AlertStatus.normal, AlertSize.none,
+      Priority.MID, VisualAlert.none, AudibleAlertSP.promptLeadDepart, 3.),
+  },
 }

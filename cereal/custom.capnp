@@ -112,6 +112,11 @@ struct SelfdriveStateSP @0x81c2f05a394cf4af {
 
     promptSingleLow @31;
     promptSingleHigh @32;
+
+    # Muse Pilot for N-BOX: dedicated voice prompts (Neural2-B), see selfdrive/ui/soundd.py
+    promptGreenLight @33;
+    promptLeadDepart @34;
+    promptSteerTakeover @35;
   }
 }
 
@@ -344,6 +349,10 @@ struct OnroadEventSP @0xda96579883444c35 {
     speedLimitChanged @21;
     speedLimitPending @22;
     e2eChime @23;
+
+    # Muse Pilot for N-BOX: split of e2eChime into per-alert voice prompts
+    greenLightChime @24;
+    leadDepartChime @25;
   }
 }
 

@@ -40,6 +40,11 @@ sound_list_sp: dict[int, tuple[str, int | None, float]] = {
   # AudibleAlertSP, file name, play count (none for infinite)
   AudibleAlertSP.promptSingleLow: ("prompt_single_low.wav", 1, MAX_VOLUME),
   AudibleAlertSP.promptSingleHigh: ("prompt_single_high.wav", 1, MAX_VOLUME),
+
+  # Muse Pilot for N-BOX: voice prompts (Google Cloud TTS, ja-JP-Neural2-B)
+  AudibleAlertSP.promptGreenLight: ("prompt_green_light.wav", 1, MAX_VOLUME),
+  AudibleAlertSP.promptLeadDepart: ("prompt_lead_depart.wav", 1, MAX_VOLUME),
+  AudibleAlertSP.promptSteerTakeover: ("prompt_steer_takeover.wav", 1, MAX_VOLUME),
 }
 
 sound_list: dict[int, tuple[str, int | None, float]] = {

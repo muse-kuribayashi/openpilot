@@ -2,7 +2,7 @@
 import math
 import os
 
-from cereal import log, car
+from cereal import log, car, custom
 import cereal.messaging as messaging
 from openpilot.common.constants import CV
 from openpilot.common.git import get_short_branch
@@ -21,6 +21,7 @@ AlertSize = log.SelfdriveState.AlertSize
 AlertStatus = log.SelfdriveState.AlertStatus
 VisualAlert = car.CarControl.HUDControl.VisualAlert
 AudibleAlert = car.CarControl.HUDControl.AudibleAlert
+AudibleAlertSP = custom.SelfdriveStateSP.AudibleAlert
 EventName = log.OnroadEvent.EventName
 
 
@@ -443,7 +444,8 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Take Control",
       "Turn Exceeds Steering Limit",
       AlertStatus.userPrompt, AlertSize.mid,
-      Priority.LOW, VisualAlert.steerRequired, AudibleAlert.promptRepeat, 2.),
+      # Muse Pilot for N-BOX: dedicated steering-takeover voice prompt instead of the shared promptRepeat beep
+      Priority.LOW, VisualAlert.steerRequired, AudibleAlertSP.promptSteerTakeover, 2.),
   },
 
   # Thrown when the fan is driven at >50% but is not rotating
@@ -905,7 +907,7 @@ if HARDWARE.get_device_type() == 'mici':
         "take control",
         "turn exceeds limit",
         AlertStatus.userPrompt, AlertSize.mid,
-        Priority.LOW, VisualAlert.steerRequired, AudibleAlert.promptRepeat, 2.),
+        Priority.LOW, VisualAlert.steerRequired, AudibleAlertSP.promptSteerTakeover, 2.),
     },
     EventName.calibrationIncomplete: {
       ET.PERMANENT: calibration_incomplete_alert,

@@ -164,7 +164,12 @@ class E2EAlertsHelper:
       lead_depart_trigger
     )
 
-    if self.green_light_alert or self.lead_depart_alert:
-      events_sp.add(custom.OnroadEventSP.EventName.e2eChime)
+    # Muse Pilot for N-BOX: emit per-alert events so each gets its own voice prompt
+    # (e2eChime is kept defined for compatibility but no longer emitted)
+    if self.green_light_alert:
+      events_sp.add(custom.OnroadEventSP.EventName.greenLightChime)
+
+    if self.lead_depart_alert:
+      events_sp.add(custom.OnroadEventSP.EventName.leadDepartChime)
 
     self.frame += 1
