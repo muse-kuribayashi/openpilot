@@ -69,7 +69,7 @@ def speed_limit_pre_active_alert(CP: car.CarParams, CS: car.CarState, sm: messag
     alert_1_str,
     "",
     AlertStatus.normal, alert_size,
-    Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSingleLow, .1)
+    Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSpeedLimitPreActive, .1)
 
 
 class EventsSP(EventsBase):
@@ -102,7 +102,8 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Automatic Lane Centering is OFF",
       "Manual Steering Required",
       AlertStatus.normal, AlertSize.mid,
-      Priority.LOW, VisualAlert.none, AudibleAlert.disengage, 1.),
+      # Muse Pilot for N-BOX: same steering-takeover voice phrase as steerSaturated (shared slot, shared wav)
+      Priority.LOW, VisualAlert.none, AudibleAlertSP.promptSteerTakeover, 1.),
   },
 
   EventNameSP.manualLongitudinalRequired: {

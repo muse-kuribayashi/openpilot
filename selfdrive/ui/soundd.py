@@ -39,12 +39,24 @@ AudibleAlertSP = custom.SelfdriveStateSP.AudibleAlert
 sound_list_sp: dict[int, tuple[str, int | None, float]] = {
   # AudibleAlertSP, file name, play count (none for infinite)
   AudibleAlertSP.promptSingleLow: ("prompt_single_low.wav", 1, MAX_VOLUME),
-  AudibleAlertSP.promptSingleHigh: ("prompt_single_high.wav", 1, MAX_VOLUME),
+  # Muse Pilot for N-BOX: shared speed-limit voice prompt replaces the beep
+  AudibleAlertSP.promptSingleHigh: ("prompt_single_high_voice.wav", 1, MAX_VOLUME),
 
   # Muse Pilot for N-BOX: voice prompts (Google Cloud TTS, ja-JP-Neural2-B)
   AudibleAlertSP.promptGreenLight: ("prompt_green_light.wav", 1, MAX_VOLUME),
   AudibleAlertSP.promptLeadDepart: ("prompt_lead_depart.wav", 1, MAX_VOLUME),
   AudibleAlertSP.promptSteerTakeover: ("prompt_steer_takeover.wav", 1, MAX_VOLUME),
+
+  # Muse Pilot for N-BOX: per-event voice prompts, batch 2 (play counts mirror the slots they replace)
+  AudibleAlertSP.promptLdw: ("prompt_ldw.wav", 1, MAX_VOLUME),
+  AudibleAlertSP.promptSteerTempUnavailable: ("prompt_steer_temp_unavailable.wav", 1, MAX_VOLUME),
+  AudibleAlertSP.promptLaneChangeBlocked: ("prompt_lane_change_blocked.wav", 1, MAX_VOLUME),
+  AudibleAlertSP.promptBelowSteerSpeed: ("prompt_below_steer_speed.wav", 1, MAX_VOLUME),
+  AudibleAlertSP.promptSpeedTooHigh: ("prompt_speed_too_high.wav", None, MAX_VOLUME),
+  AudibleAlertSP.promptDriverDistracted: ("prompt_driver_distracted.wav", None, MAX_VOLUME),
+  AudibleAlertSP.promptDriverUnresponsive: ("prompt_driver_unresponsive.wav", None, MAX_VOLUME),
+  AudibleAlertSP.promptSpeedLimitPreActive: ("prompt_speed_limit_pre_active.wav", 1, MAX_VOLUME),
+  AudibleAlertSP.promptSpeedTooLow: ("prompt_speed_too_low.wav", 1, MAX_VOLUME),
 }
 
 sound_list: dict[int, tuple[str, int | None, float]] = {
@@ -57,8 +69,9 @@ sound_list: dict[int, tuple[str, int | None, float]] = {
   AudibleAlert.promptRepeat: ("prompt.wav", None, MAX_VOLUME),
   AudibleAlert.promptDistracted: ("prompt_distracted.wav", None, MAX_VOLUME),
 
-  AudibleAlert.warningSoft: ("warning_soft.wav", None, MAX_VOLUME),
-  AudibleAlert.warningImmediate: ("warning_immediate.wav", None, MAX_VOLUME),
+  # Muse Pilot for N-BOX: shared warning slots speak a common voice phrase (Neural2-B)
+  AudibleAlert.warningSoft: ("warning_soft_voice.wav", None, MAX_VOLUME),
+  AudibleAlert.warningImmediate: ("warning_immediate_voice.wav", None, MAX_VOLUME),
 
   **sound_list_sp,
 }

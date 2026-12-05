@@ -4,17 +4,25 @@ Copyright (c) 2021-, Haibin Wen, sunnypilot, and a number of other contributors.
 This file is part of sunnypilot and is licensed under the MIT License.
 See the LICENSE.md file in the root directory for more details.
 """
-from cereal import car
+from cereal import car, custom
 
 from openpilot.common.params import Params
 
 AudibleAlert = car.CarControl.HUDControl.AudibleAlert
+AudibleAlertSP = custom.SelfdriveStateSP.AudibleAlert
 
 ALERTS_ALWAYS_PLAY = {
   AudibleAlert.warningSoft,
   AudibleAlert.warningImmediate,
   AudibleAlert.promptDistracted,
   AudibleAlert.promptRepeat,
+
+  # Muse Pilot for N-BOX: voice prompts that replaced promptDistracted / promptRepeat
+  # keep the always-play behaviour of the slots they supersede
+  AudibleAlertSP.promptDriverDistracted,
+  AudibleAlertSP.promptDriverUnresponsive,
+  AudibleAlertSP.promptSpeedTooHigh,
+  AudibleAlertSP.promptSteerTakeover,
 }
 
 

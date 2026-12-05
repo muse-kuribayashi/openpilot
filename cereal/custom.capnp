@@ -117,6 +117,17 @@ struct SelfdriveStateSP @0x81c2f05a394cf4af {
     promptGreenLight @33;
     promptLeadDepart @34;
     promptSteerTakeover @35;
+
+    # Muse Pilot for N-BOX: per-event voice prompts, batch 2 (Neural2-B)
+    promptLdw @36;
+    promptSteerTempUnavailable @37;
+    promptLaneChangeBlocked @38;
+    promptBelowSteerSpeed @39;
+    promptSpeedTooHigh @40;
+    promptDriverDistracted @41;
+    promptDriverUnresponsive @42;
+    promptSpeedLimitPreActive @43;
+    promptSpeedTooLow @44;
   }
 }
 

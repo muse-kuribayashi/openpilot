@@ -19,3 +19,17 @@ system/hardware/tici/updater filter=lfs diff=lfs merge=lfs -text
 selfdrive/assets/sounds/prompt_green_light.wav -filter -diff -merge -text
 selfdrive/assets/sounds/prompt_lead_depart.wav -filter -diff -merge -text
 selfdrive/assets/sounds/prompt_steer_takeover.wav -filter -diff -merge -text
+
+# Muse Pilot for N-BOX: batch 2 voice prompts, also stored as plain blobs (same reason as above)
+selfdrive/assets/sounds/prompt_ldw.wav -filter -diff -merge -text
+selfdrive/assets/sounds/prompt_steer_temp_unavailable.wav -filter -diff -merge -text
+selfdrive/assets/sounds/prompt_lane_change_blocked.wav -filter -diff -merge -text
+selfdrive/assets/sounds/prompt_below_steer_speed.wav -filter -diff -merge -text
+selfdrive/assets/sounds/prompt_speed_too_high.wav -filter -diff -merge -text
+selfdrive/assets/sounds/prompt_driver_distracted.wav -filter -diff -merge -text
+selfdrive/assets/sounds/prompt_driver_unresponsive.wav -filter -diff -merge -text
+selfdrive/assets/sounds/prompt_speed_limit_pre_active.wav -filter -diff -merge -text
+selfdrive/assets/sounds/prompt_speed_too_low.wav -filter -diff -merge -text
+selfdrive/assets/sounds/prompt_single_high_voice.wav -filter -diff -merge -text
+selfdrive/assets/sounds/warning_soft_voice.wav -filter -diff -merge -text
+selfdrive/assets/sounds/warning_immediate_voice.wav -filter -diff -merge -text

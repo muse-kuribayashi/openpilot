@@ -85,7 +85,7 @@ def below_steer_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.S
     f"Steer Assist Unavailable Below {get_display_speed(CP.minSteerSpeed, metric)}",
     "",
     AlertStatus.userPrompt, AlertSize.small,
-    Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 0.4)
+    Priority.LOW, VisualAlert.none, AudibleAlertSP.promptBelowSteerSpeed, 0.4)
 
 
 def calibration_incomplete_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
@@ -326,7 +326,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Lane Departure Detected",
       "",
       AlertStatus.userPrompt, AlertSize.small,
-      Priority.LOW, VisualAlert.ldw, AudibleAlert.prompt, 3.),
+      Priority.LOW, VisualAlert.ldw, AudibleAlertSP.promptLdw, 3.),
   },
 
   # ********** events only containing alerts that display while engaged **********
@@ -336,7 +336,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Steering Assist Temporarily Unavailable",
       "",
       AlertStatus.userPrompt, AlertSize.small,
-      Priority.LOW, VisualAlert.steerRequired, AudibleAlert.prompt, 1.8),
+      Priority.LOW, VisualAlert.steerRequired, AudibleAlertSP.promptSteerTempUnavailable, 1.8),
   },
 
   EventName.driverDistracted1: {
@@ -352,7 +352,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Pay Attention",
       "Driver Distracted",
       AlertStatus.userPrompt, AlertSize.mid,
-      Priority.MID, VisualAlert.steerRequired, AudibleAlert.promptDistracted, .1),
+      Priority.MID, VisualAlert.steerRequired, AudibleAlertSP.promptDriverDistracted, .1),
   },
 
   EventName.driverDistracted3: {
@@ -376,7 +376,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Touch Steering Wheel",
       "Driver Unresponsive",
       AlertStatus.userPrompt, AlertSize.mid,
-      Priority.MID, VisualAlert.steerRequired, AudibleAlert.promptDistracted, .1),
+      Priority.MID, VisualAlert.steerRequired, AudibleAlertSP.promptDriverUnresponsive, .1),
   },
 
   EventName.driverUnresponsive3: {
@@ -428,7 +428,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Car Detected in Blindspot",
       "",
       AlertStatus.userPrompt, AlertSize.small,
-      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1),
+      Priority.LOW, VisualAlert.none, AudibleAlertSP.promptLaneChangeBlocked, .1),
   },
 
   EventName.laneChange: {
@@ -825,7 +825,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "openpilot Canceled",
       "Speed too low",
       AlertStatus.normal, AlertSize.mid,
-      Priority.HIGH, VisualAlert.none, AudibleAlert.disengage, 3.),
+      Priority.HIGH, VisualAlert.none, AudibleAlertSP.promptSpeedTooLow, 3.),
   },
 
   # When the car is driving faster than most cars in the training data, the model outputs can be unpredictable.
@@ -834,7 +834,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Speed Too High",
       "Model uncertain at this speed",
       AlertStatus.userPrompt, AlertSize.mid,
-      Priority.HIGH, VisualAlert.steerRequired, AudibleAlert.promptRepeat, 4.),
+      Priority.HIGH, VisualAlert.steerRequired, AudibleAlertSP.promptSpeedTooHigh, 4.),
     ET.NO_ENTRY: NoEntryAlert("Slow down to engage"),
   },
 
@@ -872,7 +872,7 @@ if HARDWARE.get_device_type() == 'mici':
         "Pay Attention",
         "Driver Distracted",
         AlertStatus.userPrompt, AlertSize.mid,
-        Priority.MID, VisualAlert.steerRequired, AudibleAlert.promptDistracted, 1),
+        Priority.MID, VisualAlert.steerRequired, AudibleAlertSP.promptDriverDistracted, 1),
     },
     EventName.resumeRequired: {
       ET.WARNING: Alert(
@@ -900,7 +900,7 @@ if HARDWARE.get_device_type() == 'mici':
         "Car in Blindspot",
         "",
         AlertStatus.userPrompt, AlertSize.small,
-        Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1),
+        Priority.LOW, VisualAlert.none, AudibleAlertSP.promptLaneChangeBlocked, .1),
     },
     EventName.steerSaturated: {
       ET.WARNING: Alert(
