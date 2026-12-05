@@ -1,5 +1,5 @@
 import pyray as rl
-from cereal import car, log, messaging
+from cereal import car, custom, log, messaging
 from msgq.visionipc import VisionStreamType
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
 from openpilot.selfdrive.ui.mici.onroad.driver_state import DriverStateRenderer
@@ -105,8 +105,10 @@ class BaseDriverCameraDialog(Widget):
       return
 
     AudibleAlert = car.CarControl.HUDControl.AudibleAlert
+    AudibleAlertSP = custom.SelfdriveStateSP.AudibleAlert
     ALERT_SOUNDS = {
-      'two': AudibleAlert.promptDistracted,
+      # Muse Pilot for N-BOX: same dedicated voice prompt as the onroad driverDistracted2 alert
+      'two': AudibleAlertSP.promptDriverDistracted,
       'three': AudibleAlert.warningImmediate,
     }
     msg = messaging.new_message('selfdriveState')
