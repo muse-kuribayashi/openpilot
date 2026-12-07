@@ -20,6 +20,7 @@ from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import Lon
 
 A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
+A_TARGET_JERK_MAX_UP = 1.0  # local mod (prep): N-BOX only, upward rate limit of the accel target [m/s^3]; accel side only, decel direction is never limited
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 ALLOW_THROTTLE_THRESHOLD = 0.4
 MIN_ALLOW_THROTTLE_SPEED = 2.5
@@ -60,6 +61,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.a_desired = init_a
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.prev_accel_clip = [ACCEL_MIN, ACCEL_MAX]
+    self.prev_output_a_target = init_a
     self.output_a_target = 0.0
     self.output_should_stop = False
 
@@ -184,6 +186,13 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       accel_clip[idx] = np.clip(accel_clip[idx], self.prev_accel_clip[idx] - 0.05, self.prev_accel_clip[idx] + 0.05)
     self.output_a_target = np.clip(output_a_target, accel_clip[0], accel_clip[1])
     self.prev_accel_clip = accel_clip
+
+    # local mod (prep): N-BOX only - limit the upward rate of the accel target (jerk limit).
+    # Applies to the accel side only; braking/decel response is never delayed.
+    # On reset cycles the limiter is skipped and the state re-syncs, so engagement has no lag.
+    if self.CP.carFingerprint == "HONDA_NBOX_2G" and not reset_state:
+      self.output_a_target = min(self.output_a_target, self.prev_output_a_target + A_TARGET_JERK_MAX_UP * self.dt)
+    self.prev_output_a_target = self.output_a_target
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
