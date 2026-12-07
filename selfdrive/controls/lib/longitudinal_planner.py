@@ -21,6 +21,17 @@ from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import Lon
 A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
 A_TARGET_JERK_MAX_UP = 1.0  # local mod (prep): N-BOX only, upward rate limit of the accel target [m/s^3]; accel side only, decel direction is never limited
+# local mod (2026-12-08): N-BOX only - fall-rate limit of the accel target, active only briefly after a lead re-acquisition.
+# Evidence (2026-12-07 evening drive, route 4a): at 19:26:07 a re-acquired lead (46 m, aLeadK only ~-0.2) made aTarget
+# slam to the -2.0 floor in ~0.36 s (peak fall rate ~8 m/s^3) and aEgo reached -2.27, while at 19:26:32 a genuine lead
+# braking (aLeadK -1.71) had to stay exempt. Normal following falls are gentle (p99 ~0.59 m/s^3), so this rarely binds.
+A_TARGET_REACQ_FALL_RATE = 2.0    # [m/s^3] max downward rate of aTarget while the re-acquisition window is active
+A_TARGET_REACQ_WINDOW = 2.0       # [s] window after re-acquisition; the MPC needed ~0.95 s from the lead edge to the fall
+                                  # in the 19:26:07 event, so the window covers ~1 s of reaction lag + ~1 s of falling
+A_TARGET_REACQ_DREL_STEP = 8.0    # [m] single-cycle dRel shrink that also counts as a re-acquisition (target swap to a
+                                  # much closer vehicle); physical closing at 20 Hz is <1 m/cycle, so this cannot false-fire
+A_TARGET_REACQ_A_LEADK_EXEMPT = -1.0  # [m/s^2] lead braking at or below this is genuine: never start / immediately cancel
+A_TARGET_REACQ_V_REL_EXEMPT = -3.0    # [m/s] fast closing at the trigger cycle: do not start the window
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 ALLOW_THROTTLE_THRESHOLD = 0.4
 MIN_ALLOW_THROTTLE_SPEED = 2.5
@@ -62,6 +73,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.prev_accel_clip = [ACCEL_MIN, ACCEL_MAX]
     self.prev_output_a_target = init_a
+    self.prev_has_lead = False
+    self.prev_lead_d_rel = 0.0
+    self.reacq_decel_timer = 0.0
     self.output_a_target = 0.0
     self.output_should_stop = False
 
@@ -192,6 +206,34 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     # On reset cycles the limiter is skipped and the state re-syncs, so engagement has no lag.
     if self.CP.carFingerprint == "HONDA_NBOX_2G" and not reset_state:
       self.output_a_target = min(self.output_a_target, self.prev_output_a_target + A_TARGET_JERK_MAX_UP * self.dt)
+
+      # local mod (2026-12-08): N-BOX only - after a lead re-acquisition, soften the initial decel by
+      # limiting how fast aTarget may fall for a short window. A re-acquisition is a leadOne standing
+      # edge or a single-cycle dRel shrink too large to be physical closing (target swap).
+      # Exemptions (safety): genuine lead braking (aLeadK) prevents the window and cancels it the
+      # moment it appears; fast closing (vRel) at the trigger cycle prevents the window. vRel is not
+      # used as a mid-window cancel because during re-acquisition the tracker vRel is itself part of
+      # the artifact (it read -5.9 m/s in the 19:26:07 event while the lead was barely decelerating).
+      lead_one = sm['radarState'].leadOne
+      has_lead = bool(lead_one.status)
+      reacquired = has_lead and (not self.prev_has_lead or
+                                 (self.prev_lead_d_rel - lead_one.dRel) >= A_TARGET_REACQ_DREL_STEP)
+      if reacquired and lead_one.aLeadK > A_TARGET_REACQ_A_LEADK_EXEMPT and lead_one.vRel > A_TARGET_REACQ_V_REL_EXEMPT:
+        self.reacq_decel_timer = A_TARGET_REACQ_WINDOW
+      if not has_lead or lead_one.aLeadK <= A_TARGET_REACQ_A_LEADK_EXEMPT:
+        self.reacq_decel_timer = 0.0
+      if self.reacq_decel_timer > 0.0:
+        self.output_a_target = max(self.output_a_target, self.prev_output_a_target - A_TARGET_REACQ_FALL_RATE * self.dt)
+        self.reacq_decel_timer -= self.dt
+      self.prev_has_lead = has_lead
+      if has_lead:
+        self.prev_lead_d_rel = lead_one.dRel
+    else:
+      # keep the lead state in sync while the limiters are inactive, so re-engagement sees no stale edge
+      self.prev_has_lead = bool(sm['radarState'].leadOne.status)
+      if self.prev_has_lead:
+        self.prev_lead_d_rel = sm['radarState'].leadOne.dRel
+      self.reacq_decel_timer = 0.0
     self.prev_output_a_target = self.output_a_target
 
   def publish(self, sm, pm):
