@@ -28,6 +28,26 @@ LaneChangeDirection = log.LaneChangeDirection
 
 ACTUATOR_FIELDS = tuple(car.CarControl.Actuators.schema.fields.keys())
 
+# local mod (2026-12-08): N-BOX only - curvature-proportional outward path offset.
+# Evidence (2026-12-07 evening drive, route 4a, latActive, >=40 km/h, lane prob > 0.5):
+# the car sat inside the curve by 0.22 m (right curves) / 0.31 m (left curves) at the
+# current position - a net inside component of 0.23-0.30 m after removing the +0.09 m
+# straight-line left bias (not touched here) - while the offset vanished at 10 m
+# lookahead, i.e. a path-geometry problem, not a tracking-lag problem.
+# Calibration: median |curvature| of the curve-class samples was 6.4e-4 (R ~1560 m);
+# the gain makes that median curve command a 0.25 m offset, capped at 0.20 m.
+PATH_OFFSET_GAIN = 390.0  # [m^2] commanded outward offset per unit curvature
+PATH_OFFSET_MAX = 0.20    # [m] maximum commanded outward offset
+
+
+def apply_outward_path_offset(curvature):
+  # Shifting the target path outward by delta is equivalent to following a concentric
+  # arc whose radius is larger by delta: kappa' = kappa / (1 + |kappa| * delta).
+  # The sign is preserved and |kappa| always shrinks, so the correction points outward
+  # for both curve directions, and it is exactly zero on straights (kappa = 0).
+  delta = min(PATH_OFFSET_GAIN * abs(curvature), PATH_OFFSET_MAX)
+  return curvature / (1.0 + abs(curvature) * delta)
+
 
 class Controls(ControlsExt):
   def __init__(self) -> None:
@@ -139,6 +159,11 @@ class Controls(ControlsExt):
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
+    # local mod (2026-12-08): N-BOX only - widen the commanded arc in curves (see
+    # apply_outward_path_offset above). Skipped during lane changes, where the model
+    # curvature is the maneuver itself and must not be biased.
+    if self.CP.carFingerprint == "HONDA_NBOX_2G" and CC.latActive and model_v2.meta.laneChangeState == LaneChangeState.off:
+      new_desired_curvature = apply_outward_path_offset(new_desired_curvature)
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
     lat_delay = self.sm["liveDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
