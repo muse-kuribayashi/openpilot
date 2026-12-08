@@ -206,6 +206,21 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       # 1) candidate A accel ceiling: lowers positive commands only.
       self.output_a_target = min(self.output_a_target, get_max_accel_e2e(v_ego))
 
+      # 2) closing-speed gain from Mo's fitted following policy
+      # (mo-driving-model/policy_fit.json: a ~ -0.173 * closing, closing =
+      # -vRel). While closing on a lead, Mo does not accelerate; pull a
+      # positive command down in proportion to the closing speed. Accel
+      # side only (commands <= 0 are untouched) and fully bypassed while
+      # the lead is genuinely braking (aLeadK <= -1.0), so genuine lead
+      # braking stays bit-identical. The result is floored at -0.5 m/s^2,
+      # gentle-decel territory close to Mo's realised accel while closing
+      # (median -0.16..-0.27 m/s^2).
+      lead_one = sm['radarState'].leadOne
+      if lead_one.status and lead_one.aLeadK > -1.0 and self.output_a_target > 0.0:
+        closing_speed = -lead_one.vRel
+        if closing_speed > 0.0:
+          self.output_a_target = max(self.output_a_target - 0.173 * closing_speed, -0.5)
+
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
 
