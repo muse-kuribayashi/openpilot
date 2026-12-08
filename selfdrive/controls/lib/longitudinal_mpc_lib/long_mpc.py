@@ -33,15 +33,6 @@ COST_DIM = COST_E_DIM + 1
 CONSTR_DIM = 4
 
 X_EGO_OBSTACLE_COST = 3.
-X_EGO_OBSTACLE_COST_NBOX = 1.5  # local mod (2026-12-08): N-BOX only override of X_EGO_OBSTACLE_COST (stock 3.);
-# LongitudinalPlanner sets mpc.x_ego_obstacle_cost_nbox for HONDA_NBOX_2G and set_weights() blends it in by
-# ego speed (stock at <=8 m/s, full value at >=14 m/s) so stop-hold and low-speed following stay bit-identical;
-# all other cars keep the stock weight. Evidence: LONG-DEEPDIVE-20261208 (longitudinal surge-cycle deep-dive) -
-# closed-loop replay of the 2026-12-07 eve + 2026-12-08 morn/eve >=40 km/h cruise sections vs head c608dac6d,
-# dose response of this weight was monotone: 4.5 -> reversals 17.8/min (worse), 3.0 -> 15.5, 2.0 -> 13.8,
-# 1.5 -> 12.1 with aTarget jerk down on all 4 sections, gap-error std down on 3 of 4, vErr RMS unchanged,
-# and genuine lead-braking guard events (aLeadK <= -1.0) unchanged in onset and depth. Loosening the gap
-# term lets A_CHANGE_COST dominate relatively, so the plan stops chasing its own gap corrections.
 X_EGO_COST = 0.
 V_EGO_COST = 0.
 A_EGO_COST = 0.
@@ -68,13 +59,6 @@ CRUISE_MIN_ACCEL = -0.9  # local mod (2026-12-02): gentler cruise decel
 CRUISE_MAX_ACCEL = 1.15  # local mod (2026-12-02): gentler cruise accel
 MIN_X_LEAD_FACTOR = 0.5
 LEAD_CONFIRM_TIME = 1.0  # local mod (2026-12-03): 先行車採用に必要な連続捕捉時間 [s]（点滅対策のヒステリシス、update() 参照）
-LEAD_CONFIRM_TIME_NBOX = 0.25  # local mod (2026-12-08): N-BOX only override; LongitudinalPlanner sets it on the
-# MPC instance for HONDA_NBOX_2G, all other cars keep LEAD_CONFIRM_TIME. Evidence (2026-12-07 evening drive,
-# route 4a, CONSTRAINT-DROPOUT.md + verify_confirm_gate.py): in the 86 km/h section the 1.0 s gate added
-# 19.1 s of lead blindness on top of 28.4 s of genuine radar dropouts (47.5 s total); the flicker the gate
-# was meant to suppress was only ~4% of the section and was not the cause of the surge cycle. At 0.25 s the
-# gate portion drops to 7.6 s (total blind 35.9 s) while a small hysteresis remains. Re-acquisition decel
-# harshness is covered separately by the planner's re-acquisition fall-rate limit (3fcf9e838).
 
 def get_jerk_factor(personality=log.LongitudinalPersonality.standard):
   if personality==log.LongitudinalPersonality.relaxed:
@@ -234,10 +218,8 @@ class LongitudinalMpc:
   def __init__(self, dt=DT_MDL):
     self.dt = dt
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
-    self.x_ego_obstacle_cost_nbox = None  # local mod (2026-12-08): planner sets the N-BOX value for HONDA_NBOX_2G
     self.reset()
     self.source = LongitudinalPlanSource.cruise
-    self.lead_confirm_time_threshold = LEAD_CONFIRM_TIME  # local mod (2026-12-08): planner overrides for HONDA_NBOX_2G
 
   def reset(self):
     self.solver.reset()
@@ -290,12 +272,7 @@ class LongitudinalMpc:
   def set_weights(self, prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard):
     jerk_factor = get_jerk_factor(personality)
     a_change_cost = A_CHANGE_COST if prev_accel_constraint else 0
-    # local mod (2026-12-08): N-BOX speed-blended obstacle cost (see X_EGO_OBSTACLE_COST_NBOX)
-    x_ego_obstacle_cost = X_EGO_OBSTACLE_COST
-    if self.x_ego_obstacle_cost_nbox is not None:
-      blend = np.interp(self.x0[1], [8.0, 14.0], [0.0, 1.0])
-      x_ego_obstacle_cost = X_EGO_OBSTACLE_COST + blend * (self.x_ego_obstacle_cost_nbox - X_EGO_OBSTACLE_COST)
-    cost_weights = [x_ego_obstacle_cost, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST]
+    cost_weights = [X_EGO_OBSTACLE_COST, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST]
     constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, DANGER_ZONE_COST]
     self.set_cost_weights(cost_weights, constraint_cost_weights)
 
@@ -344,15 +321,14 @@ class LongitudinalMpc:
     self.status = radarstate.leadOne.status or radarstate.leadTwo.status
 
     # local mod (2026-12-03): 先行車採用のヒステリシス。
-    # レーダー捕捉が lead_confirm_time_threshold (既定 LEAD_CONFIRM_TIME=約1秒、N-BOX は
-    # 0.25秒に上書き: 2026-12-08) 連続した先行車だけを追従対象 (障害物) として採用し、
-    # 遠方の先行車の捕捉点滅で目標速度が引っ張られる波状運転を防ぐ。
-    # 副作用: 本物の割り込みへの追従開始が最大で閾値ぶん遅れる。
+    # レーダー捕捉が LEAD_CONFIRM_TIME (約1秒) 連続した先行車だけを追従対象 (障害物)
+    # として採用し、遠方の先行車の捕捉点滅で目標速度が引っ張られる波状運転を防ぐ。
+    # 副作用: 本物の割り込みへの追従開始が最大で約1秒遅れる。
     # FCW 判定は従来どおり未確認の捕捉でも即時に行う (下の lead_xv_0_raw)。
     for i, lead in enumerate((radarstate.leadOne, radarstate.leadTwo)):
       self.lead_confirm_time[i] = self.lead_confirm_time[i] + self.dt if lead.status else 0.0
-    lead_0 = radarstate.leadOne if self.lead_confirm_time[0] >= self.lead_confirm_time_threshold else None
-    lead_1 = radarstate.leadTwo if self.lead_confirm_time[1] >= self.lead_confirm_time_threshold else None
+    lead_0 = radarstate.leadOne if self.lead_confirm_time[0] >= LEAD_CONFIRM_TIME else None
+    lead_1 = radarstate.leadTwo if self.lead_confirm_time[1] >= LEAD_CONFIRM_TIME else None
 
     lead_xv_0 = self.process_lead(lead_0)
     lead_xv_1 = self.process_lead(lead_1)
