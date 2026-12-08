@@ -135,11 +135,13 @@ def lane_anchor_update(state, dev, guard_ok, abs_curv, dt):
 # gated-closed = no effect). This channel therefore does NOT learn: it feeds the
 # current deviation forward through only a tau = 0.5 s noise filter (per-frame dev
 # steps measure 0.017-0.022 m std; the filter cuts the correction's per-frame step
-# p95 from 0.012 m at tau = 0 to ~0.006 m) with a tight +-0.10 m cap, the anchor's
+# p95 from 0.012 m at tau = 0 to ~0.006 m) with a tight speed-shaped cap (0.08 m
+# at <=40 km/h, 0.12 m at >=60 km/h; +-0.10 m flat through round 2), the anchor's
 # guards, and its OWN tighter curvature fade (fully open <= 3.0e-4, closed
 # >= 4.5e-4, below the anchor's band) so genuine curves stay with the outward
-# path offset and the anchor. Gain ramps in over 2 s (the round-1 slow channel's
-# 6 s ramp never reached authority inside short city guard windows), out over
+# path offset and the anchor. Gain ramps in over 1.2 s (2 s through round 2; the
+# round-1 slow channel's 6 s ramp never reached authority inside short city
+# guard windows, and round 3 showed 1.2 s strictly better), out over
 # 0.5 s when the fade closes, and bleeds over 5 s on guard drops; while the
 # driver steers, the input is frozen and held off for 3 s after, so intentional
 # lateral moves are never chased. Offline replay on the two anchor-free drives
@@ -148,10 +150,20 @@ def lane_anchor_update(state, dev, guard_ok, abs_curv, dt):
 # morning), residual |dev| p95 and frac>0.20 improved on BOTH drives, curve
 # inside-mean +0.002/+0.005 and |c| p90 +0.006/+0.011 (inside the pre-set
 # +0.01/+0.02 tolerance), centre-deviation p99 unchanged, combined-correction
-# saturation 0%. See LAT-DEEPDIVE2-20261208.md.
+# saturation 0%. See LAT-DEEPDIVE2-20261208.md. Round 3 (LAT-DEEPDIVE3-20261208.md):
+# the residual left after this channel lives mostly where the stack is faded
+# out by design (genuine curves are 54-76% of the residual time) or where the
+# anchor is saturated inside the fade band; of the refinements tested against
+# the same acceptance bar, only the faster ramp-in (above) and the speed-shaped
+# cap cleared it on both drives (residual frac>0.20 0.215->0.212 and
+# 0.134->0.132, city off p95 0.158->0.150 on 2026-12-07, no band/curve/p99
+# regression). A fade-shaped cap boost to 0.18 m and a wider fast fade were
+# rejected (40-60 band RMS and curve p90 worsened).
 CENTERF_TAU_IN = 0.5          # [s] noise filter on the current deviation (no learning)
-CENTERF_CAP = 0.10            # [m] fast-channel cap (total with the anchor: 0.25 m)
-CENTERF_GAIN_IN_TAU = 2.0     # [s] gain ramp-in
+CENTERF_CAP_CITY = 0.08       # [m] fast-channel cap at <=40 km/h (round 3: speed-shaped cap,
+CENTERF_CAP_HWY = 0.12        # [m] 0.12 at >=60 km/h, linear blend between; total with the
+                              # anchor: 0.23 m city / 0.27 m highway)
+CENTERF_GAIN_IN_TAU = 1.2     # [s] gain ramp-in (2.0 through round 2; 1.2 from round 3)
 CENTERF_GAIN_OUT_TAU = 0.5    # [s] gain ramp-out when the curvature fade closes
 CENTERF_GAIN_HOLD_TAU = 5.0   # [s] gain bleed-out on guard drops on a straight
 CENTERF_CURV_LO = 0.00030     # [1/m] fast channel fully open at/below this smoothed |curvature|
@@ -159,12 +171,13 @@ CENTERF_CURV_HI = 0.00045     # [1/m] fast channel fully closed at/above this
 CENTERF_TORQUE_HOLDOFF = 3.0  # [s] input hold-off after driver steering ends
 
 
-def lane_center_fast_update(state, dev, guard_ok, torque_pressed, abs_curv, dt):
+def lane_center_fast_update(state, dev, guard_ok, torque_pressed, abs_curv, dt, v_ego):
   """One step of the fast centring channel. state = (lp_in, gain, abs_curv_smooth,
   holdoff). Returns (new_state, curvature_bias). Pure function of its inputs so
   the exact production math can be replayed offline against logged data. The
   curvature smoothing duplicates lane_anchor_update's (same tau) so the fade is
-  computed from the same input; the fade BAND is this channel's own, tighter one."""
+  computed from the same input; the fade BAND is this channel's own, tighter one.
+  v_ego [m/s] shapes the correction cap (see CENTERF_CAP_*)."""
   lp_in, gain, abs_curv_smooth, holdoff = state
   abs_curv_smooth += (abs_curv - abs_curv_smooth) * (1.0 - math.exp(-dt / ANCHOR_CURV_TAU))
   fade = min(max((CENTERF_CURV_HI - abs_curv_smooth) / (CENTERF_CURV_HI - CENTERF_CURV_LO), 0.0), 1.0)
@@ -185,7 +198,10 @@ def lane_center_fast_update(state, dev, guard_ok, torque_pressed, abs_curv, dt):
   else:
     gain_tau = CENTERF_GAIN_HOLD_TAU   # guard drop on a straight: bleed slowly
   gain += (target - gain) * (1.0 - math.exp(-dt / gain_tau))
-  correction = min(max(lp_in, -CENTERF_CAP), CENTERF_CAP) * gain
+  v_kmh = v_ego * 3.6
+  cap_frac = min(max((v_kmh - 40.0) / 20.0, 0.0), 1.0)
+  cap = CENTERF_CAP_CITY + (CENTERF_CAP_HWY - CENTERF_CAP_CITY) * cap_frac
+  correction = min(max(lp_in, -cap), cap) * gain
   return (lp_in, gain, abs_curv_smooth, holdoff), -correction * 2.0 / ANCHOR_LOOKAHEAD ** 2
 
 
@@ -268,7 +284,7 @@ class Controls(ControlsExt):
     self.center_fast_state, fast_bias = lane_center_fast_update(self.center_fast_state,
                                                                 dev if math.isfinite(dev) else 0.0,
                                                                 guard_ok, CS.steeringPressed,
-                                                                abs(self.curvature), DT_CTRL)
+                                                                abs(self.curvature), DT_CTRL, CS.vEgo)
     return bias + fast_bias
 
   def state_control(self):
