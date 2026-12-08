@@ -32,15 +32,9 @@ from openpilot.sunnypilot.modeld_v2.modeld_base import ModelStateBase
 PROCESS_NAME = "selfdrive.modeld.modeld"
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
-LAT_SMOOTH_SECONDS = 1.8  # N-BOX: was 0.0 (no smoothing), then 1.0 (2026-12-03), 1.75 (2026-12-04), 2.0 (2026-12-04),
-                          # 1.8 (2026-12-08, C1). Model desired curvature carries a slow
+LAT_SMOOTH_SECONDS = 1.75  # N-BOX: was 0.0 (no smoothing), then 1.0 (2026-12-03). Model desired curvature carries a slow
                           # 12-19 s wander that the angle/PID loop tracks faithfully (measured
                           # 2026-12-03 commute logs); smooth the command at its source.
-                          # KEEP IN SYNC with FORK_LAT_SMOOTH_SECONDS in sunnypilot/modeld_v2/modeld.py.
-                          # NOTE: selfdrive/modeld is the modeld path that actually runs on the car
-                          # (managerState-verified on every route, 2026-12-08); modeld_v2 has never
-                          # run, so a value set only there silently does nothing (that is how the
-                          # 2026-12-05 "1.8" decision stayed ineffective while this stayed 2.0).
 LONG_SMOOTH_SECONDS = 0.3
 MIN_LAT_CONTROL_SPEED = 0.3
 
