@@ -80,13 +80,15 @@ def _cleanup_unsupported_params(CP: structs.CarParams, CP_SP: structs.CarParamsS
     params = Params()
 
   # local mod (2026-12-03): N-BOX では、検証済みの横 PID を差し替える
-  # EnforceTorqueControl と、走行中に実験縦制御へ自動で切り替わる
-  # DynamicExperimentalControl をパラメータごと落とす (この車では使わない)。
+  # EnforceTorqueControl をパラメータごと落とす。
   # card.py の DEC 読み取りは setup_interfaces の後なので、この削除が同一起動内で効く。
+  # local mod (2026-12-08): DEC 試行の準備として、DynamicExperimentalControl の
+  # N-BOX 分の削除はやめる (パラメータを残し、試行時に有効化できるようにする)。
+  # DEC は DynamicExperimentalControl と ExperimentalMode の両方が ON のときだけ
+  # 働き、既定は両方 OFF なので、この変更だけでは走行挙動は変わらない。
   if CP.carFingerprint == "HONDA_NBOX_2G":
-    cloudlog.warning("HONDA_NBOX_2G: cleaning up EnforceTorqueControl / DynamicExperimentalControl params")
+    cloudlog.warning("HONDA_NBOX_2G: cleaning up EnforceTorqueControl param")
     params.remove("EnforceTorqueControl")
-    params.remove("DynamicExperimentalControl")
 
   if CP.steerControlType == structs.CarParams.SteerControlType.angle:
     cloudlog.warning("SteerControlType is angle, cleaning up params")
