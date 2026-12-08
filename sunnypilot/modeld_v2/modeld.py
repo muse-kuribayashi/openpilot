@@ -74,7 +74,11 @@ class FrameMeta:
 
 
 # Muse Pilot (N-BOX): floor for lateral desired-curvature smoothing.
-# Keep in sync with LAT_SMOOTH_SECONDS in selfdrive/modeld/modeld.py.
+# KEEP IN SYNC with LAT_SMOOTH_SECONDS in selfdrive/modeld/modeld.py.
+# NOTE: selfdrive/modeld is the modeld path that actually runs on the car
+# (managerState-verified on every route, 2026-12-08); this modeld_v2 path has
+# never run, so changing this value alone has NO effect on the car. The live
+# value lives in selfdrive/modeld/modeld.py.
 FORK_LAT_SMOOTH_SECONDS = 1.8
 
 
