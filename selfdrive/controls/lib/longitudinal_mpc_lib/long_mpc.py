@@ -33,6 +33,15 @@ COST_DIM = COST_E_DIM + 1
 CONSTR_DIM = 4
 
 X_EGO_OBSTACLE_COST = 3.
+X_EGO_OBSTACLE_COST_NBOX = 1.5  # local mod (2026-12-08): N-BOX only override of X_EGO_OBSTACLE_COST (stock 3.);
+# LongitudinalPlanner sets mpc.x_ego_obstacle_cost_nbox for HONDA_NBOX_2G and set_weights() blends it in by
+# ego speed (stock at <=8 m/s, full value at >=14 m/s) so stop-hold and low-speed following stay bit-identical;
+# all other cars keep the stock weight. Evidence: LONG-DEEPDIVE-20261208 (longitudinal surge-cycle deep-dive) -
+# closed-loop replay of the 2026-12-07 eve + 2026-12-08 morn/eve >=40 km/h cruise sections vs head c608dac6d,
+# dose response of this weight was monotone: 4.5 -> reversals 17.8/min (worse), 3.0 -> 15.5, 2.0 -> 13.8,
+# 1.5 -> 12.1 with aTarget jerk down on all 4 sections, gap-error std down on 3 of 4, vErr RMS unchanged,
+# and genuine lead-braking guard events (aLeadK <= -1.0) unchanged in onset and depth. Loosening the gap
+# term lets A_CHANGE_COST dominate relatively, so the plan stops chasing its own gap corrections.
 X_EGO_COST = 0.
 V_EGO_COST = 0.
 A_EGO_COST = 0.
@@ -225,6 +234,7 @@ class LongitudinalMpc:
   def __init__(self, dt=DT_MDL):
     self.dt = dt
     self.solver = AcadosOcpSolverCython(MODEL_NAME, ACADOS_SOLVER_TYPE, N)
+    self.x_ego_obstacle_cost_nbox = None  # local mod (2026-12-08): planner sets the N-BOX value for HONDA_NBOX_2G
     self.reset()
     self.source = LongitudinalPlanSource.cruise
     self.lead_confirm_time_threshold = LEAD_CONFIRM_TIME  # local mod (2026-12-08): planner overrides for HONDA_NBOX_2G
@@ -280,7 +290,12 @@ class LongitudinalMpc:
   def set_weights(self, prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard):
     jerk_factor = get_jerk_factor(personality)
     a_change_cost = A_CHANGE_COST if prev_accel_constraint else 0
-    cost_weights = [X_EGO_OBSTACLE_COST, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST]
+    # local mod (2026-12-08): N-BOX speed-blended obstacle cost (see X_EGO_OBSTACLE_COST_NBOX)
+    x_ego_obstacle_cost = X_EGO_OBSTACLE_COST
+    if self.x_ego_obstacle_cost_nbox is not None:
+      blend = np.interp(self.x0[1], [8.0, 14.0], [0.0, 1.0])
+      x_ego_obstacle_cost = X_EGO_OBSTACLE_COST + blend * (self.x_ego_obstacle_cost_nbox - X_EGO_OBSTACLE_COST)
+    cost_weights = [x_ego_obstacle_cost, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST]
     constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, DANGER_ZONE_COST]
     self.set_cost_weights(cost_weights, constraint_cost_weights)
 
