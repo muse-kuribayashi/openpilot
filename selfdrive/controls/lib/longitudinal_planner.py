@@ -21,6 +21,16 @@ from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import Lon
 A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
 A_TARGET_JERK_MAX_UP = 1.0  # local mod (prep): N-BOX only, upward rate limit of the accel target [m/s^3]; accel side only, decel direction is never limited
+# local mod (2026-12-08 night): N-BOX only - asymmetric smoothing of the accel target: rises follow a
+# first-order lag with this tau [s], falls pass through instantly (braking response is never delayed,
+# same principle as the jerk limit above). Evidence (2026-12-08 morning+evening drives, command-side
+# replay of the logged aTarget): the >40 km/h surge cycle is the MPC's equilibrium seeking - its rise
+# rates are slow, so retuning the jerk cap (1.0 -> 0.35) changed nothing (reversals 25.9 -> 25.8/min,
+# jerk RMS 0.156 -> 0.153). The asymmetric lag instead cut accel-command reversals 25.9 -> 17.4/min
+# (morning) and 37.4 -> 26.6/min (evening), command jerk RMS 0.156 -> 0.137 / 0.193 -> 0.161, while the
+# one genuine lead-braking event (aLeadK -1.02) kept its fall time (-0.2 -> -1.0 in 1.4 s) and depth
+# (-1.36) bit-for-bit. See drive-20261208-night/BUILD-20261208-NIGHT.md.
+A_TARGET_RISE_TAU = 0.5
 # local mod (2026-12-08): N-BOX only - fall-rate limit of the accel target, active only briefly after a lead re-acquisition.
 # Evidence (2026-12-07 evening drive, route 4a): at 19:26:07 a re-acquired lead (46 m, aLeadK only ~-0.2) made aTarget
 # slam to the -2.0 floor in ~0.36 s (peak fall rate ~8 m/s^3) and aEgo reached -2.27, while at 19:26:32 a genuine lead
@@ -77,6 +87,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.prev_accel_clip = [ACCEL_MIN, ACCEL_MAX]
     self.prev_output_a_target = init_a
+    self.a_target_smooth = init_a
     self.prev_has_lead = False
     self.prev_lead_d_rel = 0.0
     self.reacq_decel_timer = 0.0
@@ -232,12 +243,23 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.prev_has_lead = has_lead
       if has_lead:
         self.prev_lead_d_rel = lead_one.dRel
+
+      # local mod (2026-12-08 night): N-BOX only - asymmetric smoothing of the accel target
+      # (see A_TARGET_RISE_TAU above). Runs last, on the final target: a fall passes through
+      # instantly, a rise follows the lag. The state re-syncs on reset cycles (else branch),
+      # so engagement has no lag.
+      if self.output_a_target < self.a_target_smooth:
+        self.a_target_smooth = self.output_a_target
+      else:
+        self.a_target_smooth += (self.output_a_target - self.a_target_smooth) * (1.0 - math.exp(-self.dt / A_TARGET_RISE_TAU))
+      self.output_a_target = self.a_target_smooth
     else:
       # keep the lead state in sync while the limiters are inactive, so re-engagement sees no stale edge
       self.prev_has_lead = bool(sm['radarState'].leadOne.status)
       if self.prev_has_lead:
         self.prev_lead_d_rel = sm['radarState'].leadOne.dRel
       self.reacq_decel_timer = 0.0
+      self.a_target_smooth = self.output_a_target
     self.prev_output_a_target = self.output_a_target
 
   def publish(self, sm, pm):
