@@ -221,6 +221,18 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
         if closing_speed > 0.0:
           self.output_a_target = max(self.output_a_target - 0.173 * closing_speed, -0.5)
 
+      # 3) close-band re-acceleration suppression. In the too-close band
+      # (gap time 0.5..2.0 s, from the fit's gapErr -3..-1.5 s against Mo's
+      # 3.49 s home gap) while still closing (> 0.3 m/s), the fork
+      # re-accelerated in 17.1% of samples vs Mo's 9.6%. Cap the command
+      # at +0.2 m/s^2 there (the statistics' own exceedance threshold).
+      # Same genuine-braking bypass as 2); a cap can only lower positive
+      # commands, so braking is untouched.
+      if lead_one.status and lead_one.aLeadK > -1.0:
+        gap_time = lead_one.dRel / max(v_ego, 0.1)
+        if 0.5 <= gap_time <= 2.0 and -lead_one.vRel > 0.3:
+          self.output_a_target = min(self.output_a_target, 0.2)
+
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
 
