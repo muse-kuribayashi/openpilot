@@ -19,7 +19,17 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 
-A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
+A_CRUISE_MAX_VALS = [0.7, 0.75, 0.5, 0.45]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
+# local mod (2026-12-08 night, long deep-dive round 2): the 25 m/s point 0.65 -> 0.5 and the 40 m/s point
+# 0.5 -> 0.45. Evidence (LONG-DEEPDIVE2-20261208, command-side shadow replay of the 2026-12-07 + 2026-12-08
+# logs through the production chain incl. the asymmetric rise lag): in forceful-accel episodes (gap error
+# > +8 m) the planner pins the target at the 0.65 clip; lowering the cruise clip cuts the episode p95 of the
+# filtered command 0.66 -> 0.59 (set86) / 0.70 -> 0.63 (set95), roughly halves the >=0.6 command share, and
+# lowers peak closing speed in episode semi-closed sims 3.19 -> 3.11 m/s, with reversals/jerk unchanged and
+# no section worse. State-dependent ceilings (closing-speed / usable-gap / gap-error) were rejected: they
+# chatter (reversals +30-40%) or never bind on the lagged output. A post-lag slew limit was rejected (no
+# effect, and it broke bit-identity in a genuine lead-braking window). Decel side untouched: in both genuine
+# lead-braking windows of the logs the new table never binds and the filtered command is bit-identical.
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
 A_TARGET_JERK_MAX_UP = 1.0  # local mod (prep): N-BOX only, upward rate limit of the accel target [m/s^3]; accel side only, decel direction is never limited
 # local mod (2026-12-08 night): N-BOX only - asymmetric smoothing of the accel target: rises follow a
