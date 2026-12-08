@@ -31,6 +31,18 @@ _A_TOTAL_MAX_BP = [20., 40.]
 def get_max_accel(v_ego):
   return np.interp(v_ego, A_CRUISE_MAX_BP, A_CRUISE_MAX_VALS)
 
+# local mod (2026-12-09): e2e (Experimental Mode) only accel ceiling, shaped
+# after Mo's measured driving signature (imitation candidate A,
+# IMITATION-CANDIDATES-20261208.md). Applied as an extra re-clip of the
+# blended command inside update() only while is_e2e is active, so the
+# classic path keeps the era A_CRUISE_MAX table untouched. The ceiling is
+# positive at every breakpoint, so braking commands are never modified.
+A_CRUISE_MAX_VALS_E2E = [0.7, 0.75, 0.45, 0.30, 0.25, 0.20]
+A_CRUISE_MAX_BP_E2E = [0., 10., 15., 20., 25., 40.]
+
+def get_max_accel_e2e(v_ego):
+  return np.interp(v_ego, A_CRUISE_MAX_BP_E2E, A_CRUISE_MAX_VALS_E2E)
+
 def get_coast_accel(pitch):
   return np.sin(pitch) * -5.65 - 0.3  # fitted from data using xx/projects/allow_throttle/compute_coast_accel.py
 
@@ -184,6 +196,15 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       accel_clip[idx] = np.clip(accel_clip[idx], self.prev_accel_clip[idx] - 0.05, self.prev_accel_clip[idx] + 0.05)
     self.output_a_target = np.clip(output_a_target, accel_clip[0], accel_clip[1])
     self.prev_accel_clip = accel_clip
+
+    # local mod (2026-12-09): Mo-feel shaping of the e2e blend, N-BOX only.
+    # Runs only while is_e2e is active (Experimental Mode, incl. DEC blended),
+    # downstream of the min(model, MPC) blend and the standard clip. The
+    # classic path (Experimental Mode OFF) never enters here and keeps the
+    # 1.75-era behaviour exactly.
+    if self.CP.carFingerprint == "HONDA_NBOX_2G" and not reset_state and self.is_e2e(sm):
+      # 1) candidate A accel ceiling: lowers positive commands only.
+      self.output_a_target = min(self.output_a_target, get_max_accel_e2e(v_ego))
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
