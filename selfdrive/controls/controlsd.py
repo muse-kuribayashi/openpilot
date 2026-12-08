@@ -117,6 +117,78 @@ def lane_anchor_update(state, dev, guard_ok, abs_curv, dt):
   return (lp, gain, abs_curv_smooth), -correction * 2.0 / ANCHOR_LOOKAHEAD ** 2
 
 
+# local mod (2026-12-08 night, round 2): N-BOX only - fast path-centring channel,
+# companion to the lane anchor above. Round-2 characterisation of the 2026-12-07/08
+# drives (comma-four-data/lat-deepdive2-20261208): the off-centre path is a PARALLEL
+# SHIFT, not a rotation or curve-shape artefact (dev(x) is flat 0-10 m and relaxes
+# only beyond ~15 m; the shift component carries corr 0.98-0.99 of dev10), and the
+# deviation is born in the loop, not in perception: the model path in the car frame
+# is nearly frozen frame to frame (1 s step std 0.018-0.022 m) while the perceived
+# centre moves rigidly with the car (a translation+yaw fit explains >=98% of its
+# step variance; non-rigid residual <= 0.009 m) - the path is re-planned from the
+# car's current pose every frame and contains no centre-restoring term, so any car
+# offset persists in the deviation until the anchor biases it back. A slow learned
+# channel on top of the anchor (tau = 25 s, round 1) failed exactly where this
+# matters: on the sway-dominated 2026-12-07 return its correction was ~90 deg out
+# of phase in the 0.03-0.10 Hz band, and neither phase lead (up to 10 s) nor
+# sway-energy gating of the learning rescued it (gated-open = the same harm,
+# gated-closed = no effect). This channel therefore does NOT learn: it feeds the
+# current deviation forward through only a tau = 0.5 s noise filter (per-frame dev
+# steps measure 0.017-0.022 m std; the filter cuts the correction's per-frame step
+# p95 from 0.012 m at tau = 0 to ~0.006 m) with a tight +-0.10 m cap, the anchor's
+# guards, and its OWN tighter curvature fade (fully open <= 3.0e-4, closed
+# >= 4.5e-4, below the anchor's band) so genuine curves stay with the outward
+# path offset and the anchor. Gain ramps in over 2 s (the round-1 slow channel's
+# 6 s ramp never reached authority inside short city guard windows), out over
+# 0.5 s when the fade closes, and bleeds over 5 s on guard drops; while the
+# driver steers, the input is frozen and held off for 3 s after, so intentional
+# lateral moves are never chased. Offline replay on the two anchor-free drives
+# (round-1 harness, counterfactual off0 + 0.95*c): sway band RMS vs the anchor
+# alone -22% / -7% (40-60 / 60-75, 2026-12-07) and -21% / -6% (2026-12-08
+# morning), residual |dev| p95 and frac>0.20 improved on BOTH drives, curve
+# inside-mean +0.002/+0.005 and |c| p90 +0.006/+0.011 (inside the pre-set
+# +0.01/+0.02 tolerance), centre-deviation p99 unchanged, combined-correction
+# saturation 0%. See LAT-DEEPDIVE2-20261208.md.
+CENTERF_TAU_IN = 0.5          # [s] noise filter on the current deviation (no learning)
+CENTERF_CAP = 0.10            # [m] fast-channel cap (total with the anchor: 0.25 m)
+CENTERF_GAIN_IN_TAU = 2.0     # [s] gain ramp-in
+CENTERF_GAIN_OUT_TAU = 0.5    # [s] gain ramp-out when the curvature fade closes
+CENTERF_GAIN_HOLD_TAU = 5.0   # [s] gain bleed-out on guard drops on a straight
+CENTERF_CURV_LO = 0.00030     # [1/m] fast channel fully open at/below this smoothed |curvature|
+CENTERF_CURV_HI = 0.00045     # [1/m] fast channel fully closed at/above this
+CENTERF_TORQUE_HOLDOFF = 3.0  # [s] input hold-off after driver steering ends
+
+
+def lane_center_fast_update(state, dev, guard_ok, torque_pressed, abs_curv, dt):
+  """One step of the fast centring channel. state = (lp_in, gain, abs_curv_smooth,
+  holdoff). Returns (new_state, curvature_bias). Pure function of its inputs so
+  the exact production math can be replayed offline against logged data. The
+  curvature smoothing duplicates lane_anchor_update's (same tau) so the fade is
+  computed from the same input; the fade BAND is this channel's own, tighter one."""
+  lp_in, gain, abs_curv_smooth, holdoff = state
+  abs_curv_smooth += (abs_curv - abs_curv_smooth) * (1.0 - math.exp(-dt / ANCHOR_CURV_TAU))
+  fade = min(max((CENTERF_CURV_HI - abs_curv_smooth) / (CENTERF_CURV_HI - CENTERF_CURV_LO), 0.0), 1.0)
+  if torque_pressed:
+    holdoff = CENTERF_TORQUE_HOLDOFF
+    # lp_in frozen: do not chase the driver's move. The gain still follows the
+    # fade below, so the channel leaves promptly if the driver steers into a curve.
+  else:
+    if holdoff > 0.0:
+      holdoff = max(holdoff - dt, 0.0)
+    elif guard_ok:
+      lp_in += (dev - lp_in) * (1.0 - math.exp(-dt / CENTERF_TAU_IN))
+  target = fade if guard_ok else 0.0
+  if target > gain:
+    gain_tau = CENTERF_GAIN_IN_TAU
+  elif fade < 0.999:
+    gain_tau = CENTERF_GAIN_OUT_TAU    # curvature-driven: leave promptly
+  else:
+    gain_tau = CENTERF_GAIN_HOLD_TAU   # guard drop on a straight: bleed slowly
+  gain += (target - gain) * (1.0 - math.exp(-dt / gain_tau))
+  correction = min(max(lp_in, -CENTERF_CAP), CENTERF_CAP) * gain
+  return (lp_in, gain, abs_curv_smooth, holdoff), -correction * 2.0 / ANCHOR_LOOKAHEAD ** 2
+
+
 class Controls(ControlsExt):
   def __init__(self) -> None:
     self.params = Params()
@@ -139,6 +211,7 @@ class Controls(ControlsExt):
     self.curvature = 0.0
     self.desired_curvature = 0.0
     self.anchor_state = (0.0, 0.0, 0.0)  # lane-centre anchor (lp, gain, |curv| smooth), N-BOX only
+    self.center_fast_state = (0.0, 0.0, 0.0, 0.0)  # fast centring channel (lp_in, gain, |curv| smooth, holdoff), N-BOX only
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
@@ -190,7 +263,13 @@ class Controls(ControlsExt):
                 not CS.standstill and CS.vEgo > 0.5)
     self.anchor_state, bias = lane_anchor_update(self.anchor_state, dev if math.isfinite(dev) else 0.0,
                                                  guard_ok, abs(self.curvature), DT_CTRL)
-    return bias
+    # Fast centring channel (see lane_center_fast_update): same deviation and
+    # guards as the anchor, plus the driver-steering hold-off.
+    self.center_fast_state, fast_bias = lane_center_fast_update(self.center_fast_state,
+                                                                dev if math.isfinite(dev) else 0.0,
+                                                                guard_ok, CS.steeringPressed,
+                                                                abs(self.curvature), DT_CTRL)
+    return bias + fast_bias
 
   def state_control(self):
     CS = self.sm['carState']
@@ -262,10 +341,11 @@ class Controls(ControlsExt):
     # curvature is the maneuver itself and must not be biased.
     if self.CP.carFingerprint == "HONDA_NBOX_2G" and CC.latActive and model_v2.meta.laneChangeState == LaneChangeState.off:
       new_desired_curvature = apply_outward_path_offset(new_desired_curvature)
-    # local mod (2026-12-08): N-BOX only - lane-centre low-frequency anchor (see
-    # lane_anchor_update above). The state machine runs every frame so the gain
-    # decays while disengaged; its guards and the curvature fade decide the bias,
-    # so on genuine curves the outward path offset above acts alone.
+    # local mod (2026-12-08): N-BOX only - lane-centre anchor + fast centring
+    # channel (see lane_anchor_update / lane_center_fast_update above). The state
+    # machines run every frame so the gains decay while disengaged; their guards
+    # and curvature fades decide the bias, so on genuine curves the outward path
+    # offset above acts alone.
     if self.CP.carFingerprint == "HONDA_NBOX_2G":
       new_desired_curvature += self.update_lane_anchor(model_v2, CS, CC.latActive)
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
