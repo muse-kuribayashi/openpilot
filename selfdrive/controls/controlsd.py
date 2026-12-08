@@ -53,7 +53,8 @@ def apply_outward_path_offset(curvature):
 # Evidence (2026-12-07 evening drive, route 4a): the model path itself wanders around the
 # lane centre at a 13-19 s period (band RMS 0.06 m at ~50 km/h, 0.11-0.17 m at ~70 km/h)
 # and the car follows it faithfully (path band RMS ~= 0.95x car band RMS, r = -0.99), so
-# the fix anchors the path to the lane centre: the slow (tau = 3 s) component of the
+# the fix anchors the path to the lane centre: the slow (tau = 2 s; 3 s in the first
+# verified design, see the ANCHOR_TAU comment) component of the
 # path-vs-centre deviation at 10 m is subtracted from the commanded path, capped at
 # +-0.15 m. The plain anchor saturates on genuine curves, where the deviation is the
 # car's own inside offset (median +0.26 m) carried into the path - that offset is the
@@ -66,7 +67,11 @@ def apply_outward_path_offset(curvature):
 # same drive: genuine-curve anchor output median 0.000 m / inside mean +0.026 m,
 # sway band RMS -35.5% (40-60 km/h) and -12.2% (60-75 km/h), centre-deviation p99
 # 0.706 -> 0.679 m. See drive-20261207-evening/BUILD-20261208-LATERAL-ANCHOR2.md.
-ANCHOR_TAU = 3.0            # [s] low-pass on the path-vs-lane-centre deviation
+ANCHOR_TAU = 2.0            # [s] low-pass on the path-vs-lane-centre deviation (was 3.0 at introduction;
+                            # 2.0 from the 2026-12-08 night build - replay on the anchor-free 2026-12-08
+                            # morning drive: sway band RMS -30.5% (40-60) / -6.2% (60-75 short section)
+                            # vs -25.2% / -3.3% at tau = 3.0, p95/p99 and curve stats unchanged.
+                            # See drive-20261208-night/BUILD-20261208-NIGHT.md)
 ANCHOR_CAP = 0.15           # [m] correction cap at the lookahead point
 ANCHOR_GAIN_TAU = 0.4       # [s] gain fade in/out (guard drops, curvature fade moves)
 ANCHOR_CURV_TAU = 0.5       # [s] smoothing of |curvature| feeding the fade
