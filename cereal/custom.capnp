@@ -128,6 +128,9 @@ struct SelfdriveStateSP @0x81c2f05a394cf4af {
     promptDriverUnresponsive @42;
     promptSpeedLimitPreActive @43;
     promptSpeedTooLow @44;
+
+    # Muse Pilot for N-BOX: G2 lane-perception guard voice prompt (Neural2-B)
+    promptLaneGuard @45;
   }
 }
 
@@ -364,6 +367,9 @@ struct OnroadEventSP @0xda96579883444c35 {
     # Muse Pilot for N-BOX: split of e2eChime into per-alert voice prompts
     greenLightChime @24;
     leadDepartChime @25;
+
+    # Muse Pilot for N-BOX: G2 lane-perception guard alert
+    lanePerceptionGuard @26;
   }
 }
 
@@ -393,6 +399,13 @@ struct CarControlSP @0xa5cd762cd951a455 {
   leadOne @2 :LeadData;
   leadTwo @3 :LeadData;
   intelligentCruiseButtonManagement @4 :IntelligentCruiseButtonManagement;
+  # Muse Pilot for N-BOX: G2 lane-perception guard state from controlsd
+  e2eLaneGuard @5 :E2eLaneGuard;
+
+  struct E2eLaneGuard {
+    active @0 :Bool;  # a guard episode (hold / decay / hand-back / alert tail) is running
+    alert @1 :Bool;   # alert request pulse for selfdrived (dedicated voice phrase)
+  }
 
   struct Param {
     key @0 :Text;

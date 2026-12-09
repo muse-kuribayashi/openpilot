@@ -57,6 +57,8 @@ sound_list_sp: dict[int, tuple[str, int | None, float]] = {
   AudibleAlertSP.promptDriverUnresponsive: ("prompt_driver_unresponsive.wav", None, MAX_VOLUME),
   AudibleAlertSP.promptSpeedLimitPreActive: ("prompt_speed_limit_pre_active.wav", 1, MAX_VOLUME),
   AudibleAlertSP.promptSpeedTooLow: ("prompt_speed_too_low.wav", 1, MAX_VOLUME),
+  # Muse Pilot for N-BOX: G2 lane-perception guard phrase (Neural2-B)
+  AudibleAlertSP.promptLaneGuard: ("prompt_lane_guard.wav", 1, MAX_VOLUME),
 }
 
 sound_list: dict[int, tuple[str, int | None, float]] = {

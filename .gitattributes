@@ -33,3 +33,6 @@ selfdrive/assets/sounds/prompt_speed_too_low.wav -filter -diff -merge -text
 selfdrive/assets/sounds/prompt_single_high_voice.wav -filter -diff -merge -text
 selfdrive/assets/sounds/warning_soft_voice.wav -filter -diff -merge -text
 selfdrive/assets/sounds/warning_immediate_voice.wav -filter -diff -merge -text
+
+# Muse Pilot for N-BOX: G2 lane-perception guard voice prompt, plain blob (same reason as above)
+selfdrive/assets/sounds/prompt_lane_guard.wav -filter -diff -merge -text

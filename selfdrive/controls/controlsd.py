@@ -18,7 +18,9 @@ from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, S
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.e2e_lateral_shaping import e2e_lateral_update, initial_state as e2e_lat_initial_state, \
-  path_deviation_and_guard as e2e_lat_deviation_and_guard, PULL_MIN_SPEED as e2e_lat_pull_min_speed
+  path_deviation_and_guard as e2e_lat_deviation_and_guard, PULL_MIN_SPEED as e2e_lat_pull_min_speed, \
+  centre_line_fit as e2e_guard_centre_line_fit, centre_offset as e2e_guard_centre_offset, \
+  e2e_guard_update, guard_initial_state as e2e_guard_initial_state
 from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
@@ -54,6 +56,10 @@ class Controls(ControlsExt):
     self.desired_curvature = 0.0
     self.e2e_lat_state = e2e_lat_initial_state()  # e2e lateral shaping state, N-BOX only
     self.e2e_lat_frame = 0
+    self.e2e_guard_state = e2e_guard_initial_state()  # G2 lane-perception guard state, N-BOX only
+    self.e2e_guard_prev_cmd = 0.0
+    self.e2e_guard_active = False  # published on carControlSP for selfdrived / logging
+    self.e2e_guard_alert = False
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
@@ -88,9 +94,13 @@ class Controls(ControlsExt):
     self.e2e_lat_frame += 1
     if self.e2e_lat_frame % 100 == 1:
       self._e2e_lat_dec_enabled = self.params.get_bool("DynamicExperimentalControl")
+      self._e2e_guard_enabled = self.params.get_bool("E2eLaneGuard")
     gate = self.sm['selfdriveState'].experimentalMode and not getattr(self, '_e2e_lat_dec_enabled', False)
     if not gate:
       self.e2e_lat_state = e2e_lat_initial_state()
+      self.e2e_guard_state = e2e_guard_initial_state()
+      self.e2e_guard_active = False
+      self.e2e_guard_alert = False
       return self.desired_curvature
     dev, centre, guard_ok = e2e_lat_deviation_and_guard(model_v2, lat_active, standstill, CS.vEgo)
     frozen = CS.steeringPressed or model_v2.meta.laneChangeState != LaneChangeState.off
@@ -99,7 +109,25 @@ class Controls(ControlsExt):
     pull_ok = guard_ok and CS.vEgo >= e2e_lat_pull_min_speed
     self.e2e_lat_state, shaped = e2e_lateral_update(self.e2e_lat_state, self.desired_curvature,
                                                     dev, centre, pull_ok, frozen, DT_CTRL)
-    return shaped if lat_active else self.desired_curvature
+    # local mod (2026-12-09): G2 lane-perception guard, composed after
+    # the lateral shaping inside the same gate (see
+    # lib/e2e_lateral_shaping.py). Inert unless an episode is active;
+    # the E2eLaneGuard param (default on) disables it immediately.
+    if getattr(self, '_e2e_guard_enabled', True):
+      fit = e2e_guard_centre_line_fit(model_v2)
+      lat_off = e2e_guard_centre_offset(model_v2)
+      pmin = min(model_v2.laneLineProbs[1], model_v2.laneLineProbs[2]) if len(model_v2.laneLineProbs) >= 3 else 0.0
+      self.e2e_guard_state, shaped, self.e2e_guard_alert = e2e_guard_update(
+        self.e2e_guard_state, lat_off, pmin, CS.leftBlinker or CS.rightBlinker, CS.steeringPressed,
+        lat_active, CS.vEgo, fit, shaped, self.e2e_guard_prev_cmd, DT_CTRL)
+      self.e2e_guard_active = self.e2e_guard_state['episode'] is not None
+    else:
+      self.e2e_guard_state = e2e_guard_initial_state()
+      self.e2e_guard_active = False
+      self.e2e_guard_alert = False
+    out = shaped if lat_active else self.desired_curvature
+    self.e2e_guard_prev_cmd = out
+    return out
 
   def state_control(self):
     CS = self.sm['carState']

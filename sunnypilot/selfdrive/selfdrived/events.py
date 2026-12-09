@@ -261,4 +261,15 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
       AlertStatus.normal, AlertSize.none,
       Priority.MID, VisualAlert.none, AudibleAlertSP.promptLeadDepart, 3.),
   },
+
+  # Muse Pilot for N-BOX: G2 lane-perception guard (controlsd detects a
+  # post-collapse re-acquisition onto a shifted lane centre and holds
+  # the pre-collapse reference; this is its dedicated voice phrase)
+  EventNameSP.lanePerceptionGuard: {
+    ET.PERMANENT: Alert(
+      "Lane Perception Mismatch",
+      "Steer Manually",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.HIGH, VisualAlert.none, AudibleAlertSP.promptLaneGuard, 2.),
+  },
 }

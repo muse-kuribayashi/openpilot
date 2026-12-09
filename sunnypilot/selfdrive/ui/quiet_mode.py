@@ -23,6 +23,10 @@ ALERTS_ALWAYS_PLAY = {
   AudibleAlertSP.promptDriverUnresponsive,
   AudibleAlertSP.promptSpeedTooHigh,
   AudibleAlertSP.promptSteerTakeover,
+
+  # Muse Pilot for N-BOX: G2 lane-perception guard phrase - a safety
+  # alert, it plays even in Quiet Mode like the takeover prompt
+  AudibleAlertSP.promptLaneGuard,
 }
 
 

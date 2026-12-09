@@ -91,6 +91,11 @@ class ControlsExt(ModelStateBase):
     self.get_lead_data(CC_SP.leadOne, sm['radarState'].leadOne)
     self.get_lead_data(CC_SP.leadTwo, sm['radarState'].leadTwo)
 
+    # Muse Pilot for N-BOX: G2 lane-perception guard state (set by
+    # controlsd's e2e lateral path; read by selfdrived for the alert)
+    CC_SP.e2eLaneGuard.active = getattr(self, 'e2e_guard_active', False)
+    CC_SP.e2eLaneGuard.alert = getattr(self, 'e2e_guard_alert', False)
+
     # MADS state
     mads_src = sm['selfdriveStateSP'].mads
     CC_SP.mads.state = mads_src.state
