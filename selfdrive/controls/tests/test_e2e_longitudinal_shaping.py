@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
 import unittest
 
+import numpy as np
+
 from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (BUILDUP_TAU_BP,
                                                                        BUILDUP_TAU_VALS,
                                                                        CLOSING_GAIN_FLOOR,
+                                                                       CONGESTION_DEADBAND_LEAK,
+                                                                       CONGESTION_DEADBAND_W,
+                                                                       CONGESTION_ENABLE_DWELL,
+                                                                       CONGESTION_FREEZE_A_LEAD_K,
+                                                                       CONGESTION_FREEZE_RELEASE_A_LEAD_K,
+                                                                       CONGESTION_FREEZE_RELEASE_DWELL,
                                                                        LAUNCH_CEIL_BP,
                                                                        LAUNCH_CEIL_VALS,
                                                                        LAUNCH_MAX_V,
@@ -16,6 +24,7 @@ from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (BUILDUP_T
                                                                        STOP_APPROACH_MAX_V,
                                                                        SURGE_GAP_ERROR_MAX,
                                                                        StopApproachShaper,
+                                                                       CongestionSyncShaping,
                                                                        FreeAccelBuildup,
                                                                        apply_closing_gain,
                                                                        apply_launch_floor,
@@ -30,6 +39,22 @@ try:
   from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import BrakeOnsetShaper
 except ImportError:
   BrakeOnsetShaper = None
+
+DT = 0.05  # planner cycle [s]
+
+
+def feed(shaping, cmds, **kw):
+  args = dict(lead_status=True, v_ego=5.0, d_rel=15.0, a_lead_k=0.0, should_stop=False)
+  args.update(kw)
+  return [shaping.update(c, DT, args['lead_status'], args['v_ego'], args['d_rel'],
+                         args['a_lead_k'], args['should_stop']) for c in cmds]
+
+
+def activated(cmd=0.0, **kw):
+  s = CongestionSyncShaping()
+  feed(s, [cmd] * 20, **kw)
+  assert s.active
+  return s
 
 
 class TestClosingGainZeroStop(unittest.TestCase):
@@ -402,6 +427,291 @@ class TestFreeAccelBuildup(unittest.TestCase):
     shaper = FreeAccelBuildup()
     shaper.track(0.5)
     self.assertEqual(shaper.update(0.5, 14.0, self.DT), 0.5)
+
+
+class TestCongestionGate(unittest.TestCase):
+  def test_no_lead_never_activates(self):
+    s = CongestionSyncShaping()
+    out = feed(s, [0.3] * 40, lead_status=False)
+    self.assertFalse(s.active)
+    self.assertEqual(out, [0.3] * 40)
+
+  def test_speed_boundary(self):
+    s = CongestionSyncShaping()
+    feed(s, [0.0] * 20, v_ego=8.0)
+    self.assertTrue(s.active)  # 8.0 m/s exactly is inside the regime
+    s = CongestionSyncShaping()
+    feed(s, [0.0] * 20, v_ego=8.01)
+    self.assertFalse(s.active)
+
+  def test_drel_boundary(self):
+    # at v_ego = 8.0 the gap time at 32 m is 4.0 s, so dRel is the
+    # binding condition on this boundary
+    s = CongestionSyncShaping()
+    feed(s, [0.0] * 20, v_ego=8.0, d_rel=32.0)
+    self.assertTrue(s.active)  # 32 m exactly is inside
+    s = CongestionSyncShaping()
+    feed(s, [0.0] * 20, v_ego=8.0, d_rel=32.01)
+    self.assertFalse(s.active)
+
+  def test_gap_time_boundary(self):
+    # gap time = dRel / max(v_ego, 1.0) must be < 4.5 s
+    s = CongestionSyncShaping()
+    feed(s, [0.0] * 20, v_ego=2.0, d_rel=9.0)  # exactly 4.5 s: outside
+    self.assertFalse(s.active)
+    s = CongestionSyncShaping()
+    feed(s, [0.0] * 20, v_ego=2.0, d_rel=8.9)  # 4.45 s: inside
+    self.assertTrue(s.active)
+    s = CongestionSyncShaping()
+    feed(s, [0.0] * 20, v_ego=0.5, d_rel=4.4)  # denominator floored at 1.0: 4.4 s
+    self.assertTrue(s.active)
+
+  def test_dwell_boundary(self):
+    s = CongestionSyncShaping()
+    feed(s, [0.0] * 9)  # 0.45 s of dwell: not yet
+    self.assertFalse(s.active)
+    feed(s, [0.0] * 1)  # 0.50 s: activates
+    self.assertTrue(s.active)
+    self.assertEqual(CONGESTION_ENABLE_DWELL, 0.5)
+
+  def test_dwell_resets_when_gate_breaks(self):
+    s = CongestionSyncShaping()
+    feed(s, [0.0] * 9)
+    feed(s, [0.0] * 1, lead_status=False)  # one broken frame restarts the dwell
+    feed(s, [0.0] * 9)
+    self.assertFalse(s.active)
+    feed(s, [0.0] * 1)
+    self.assertTrue(s.active)
+
+  def test_release_is_immediate_and_stateless(self):
+    s = activated()
+    out = feed(s, [-1.0], lead_status=False)
+    self.assertEqual(out, [-1.0])
+    self.assertFalse(s.active)
+    # re-entry needs the full dwell again
+    feed(s, [0.0] * 9)
+    self.assertFalse(s.active)
+
+
+class TestCongestionCorridor(unittest.TestCase):
+  def test_activation_is_bumpless(self):
+    s = CongestionSyncShaping()
+    out = feed(s, [0.4] * 10)
+    self.assertEqual(out, [0.4] * 10)  # incl. the activation frame itself
+    self.assertTrue(s.active)
+
+  def test_constant_command_is_identity(self):
+    s = activated(cmd=-0.3)
+    out = feed(s, [-0.3] * 100)
+    self.assertEqual(out, [-0.3] * 100)
+
+  def test_step_response_offset(self):
+    # a genuine -1.5 step: first shaped frame is the command pulled
+    # back by exactly w*(1-leak) = 0.1125, the design's synthetic value
+    s = activated(cmd=0.0)
+    out = feed(s, [-1.5])
+    self.assertAlmostEqual(out[0], -1.5 + CONGESTION_DEADBAND_W * (1 - CONGESTION_DEADBAND_LEAK), places=9)
+    # and it converges to the command as the trend catches up
+    # (tau = 3 s lag: after 20 s the residual offset is ~1.5e-3)
+    out = feed(s, [-1.5] * 400)
+    self.assertAlmostEqual(out[-1], -1.5, delta=0.002)
+
+  def test_output_never_overshoots_command(self):
+    # invariant: |out - cmd| <= w*(1-leak) on every active frame
+    rng = np.random.default_rng(7)
+    s = activated(cmd=0.0)
+    cmds = np.clip(np.cumsum(rng.normal(0, 0.3, 4000)), -2.5, 1.5)
+    bound = CONGESTION_DEADBAND_W * (1 - CONGESTION_DEADBAND_LEAK)
+    for c in cmds:
+      out = s.update(float(c), DT, True, 5.0, 15.0, 0.0, False)
+      self.assertLessEqual(abs(out - float(c)), bound + 1e-12)
+
+  def test_mid_band_sine_is_attenuated(self):
+    # 0.13 Hz (7.7 s period, the middle of the wobble band), small
+    # amplitude: the design fit expects the corridor to cut this band
+    # to roughly half or less
+    s = activated(cmd=0.0)
+    t = np.arange(0, 90, DT)
+    cmds = 0.1 * np.sin(2 * np.pi * 0.13 * t)
+    outs = np.array(feed(s, cmds.tolist()))
+    tail = t > 60
+    ratio = np.sqrt(np.mean(outs[tail] ** 2) / np.mean(cmds[tail] ** 2))
+    self.assertLess(ratio, 0.6)
+
+  def test_trend_sine_is_preserved(self):
+    # 0.045 Hz (22 s period, the traffic-flow trend band): most of
+    # the command must survive (design fit: trend gain ~0.70)
+    s = activated(cmd=0.0)
+    t = np.arange(0, 180, DT)
+    cmds = 0.3 * np.sin(2 * np.pi * 0.045 * t)
+    outs = np.array(feed(s, cmds.tolist()))
+    tail = t > 120
+    ratio = np.sqrt(np.mean(outs[tail] ** 2) / np.mean(cmds[tail] ** 2))
+    self.assertGreater(ratio, 0.6)
+    self.assertLess(ratio, 0.95)
+
+
+class TestCongestionExemptions(unittest.TestCase):
+  def test_genuine_braking_bypasses_and_reanchors(self):
+    s = activated(cmd=-0.2)
+    out = s.update(-2.0, DT, True, 5.0, 15.0, -1.5, False)
+    self.assertEqual(out, -2.0)  # bit-exact bypass
+    # trend re-anchored at the braking command: holding it is identity
+    out = feed(s, [-2.0] * 5, a_lead_k=-1.5)
+    self.assertEqual(out, [-2.0] * 5)
+    # and after the lead recovers, deviation is measured from -2.0:
+    # the recovery frame itself still passes through (freeze release
+    # dwell), exactly the command
+    out = s.update(-1.0, DT, True, 5.0, 15.0, 0.0, False)
+    self.assertEqual(out, -1.0)
+    self.assertGreater(out, -2.0)
+    self.assertLessEqual(abs(out - (-1.0)), CONGESTION_DEADBAND_W + 1e-9)
+
+  def test_genuine_braking_boundary(self):
+    # aLeadK == -1.0 exactly is genuine braking (same as shapings 2/3)
+    s = activated(cmd=0.0)
+    out = s.update(-1.8, DT, True, 5.0, 15.0, -1.0, False)
+    self.assertEqual(out, -1.8)
+
+  def test_should_stop_freezes_out(self):
+    s = activated(cmd=-0.2)
+    out = s.update(-1.0, DT, True, 5.0, 15.0, 0.0, True)
+    self.assertEqual(out, -1.0)  # stop logic owns the command
+    self.assertFalse(s.active)   # state frozen out, dwell restarts after
+
+  def test_reset_clears_state(self):
+    s = activated(cmd=0.1)
+    s.reset()
+    self.assertFalse(s.active)
+    out = feed(s, [0.1] * 9)
+    self.assertFalse(s.active)
+    self.assertEqual(out, [0.1] * 9)
+
+
+class TestCongestionFreeze(unittest.TestCase):
+  """The braking freeze (CONGESTION-DESIGN.md section 10 redesign):
+  below aLeadK -0.4 the corridor is frozen to a bit-exact passthrough
+  with the trend tracking the command; release needs aLeadK above
+  -0.3 sustained for the release dwell."""
+
+  def test_freeze_constants_are_the_approved_values(self):
+    self.assertEqual(CONGESTION_FREEZE_A_LEAD_K, -0.4)
+    self.assertEqual(CONGESTION_FREEZE_RELEASE_A_LEAD_K, -0.3)
+    self.assertEqual(CONGESTION_FREEZE_RELEASE_DWELL, 0.3)
+
+  def test_braking_shoulders_pass_through_bit_exact(self):
+    # the G2 event's shape: build-up and recovery shoulders live at
+    # aLeadK in (-1.0, -0.4), the core at/below -1.0. Every frame of
+    # the episode must be the raw command, bit for bit.
+    s = activated(cmd=-0.2)
+    episode = [(-0.5, -0.55), (-0.8, -0.75), (-1.1, -0.9), (-1.4, -0.98),   # build-up
+               (-1.8, -1.2), (-2.0, -1.21), (-1.9, -1.1),                  # core
+               (-1.5, -0.95), (-1.2, -0.8), (-0.9, -0.6), (-0.7, -0.45),   # recovery
+               (-0.5, -0.42), (-0.45, -0.35)]                              # hysteresis band
+    for cmd, a_lead_k in episode:
+      out = s.update(cmd, DT, True, 5.0, 15.0, a_lead_k, False)
+      self.assertEqual(out, cmd)
+      self.assertTrue(s.frozen)
+
+  def test_freeze_boundary_continuity_constant_command(self):
+    # with a constant command, entry, frozen frames, the release
+    # frame and the resumed corridor are ALL exactly the command:
+    # the freeze cannot introduce a step at either boundary
+    s = activated(cmd=-0.3)
+    out = feed(s, [-0.3] * 20, a_lead_k=-0.6)   # frozen
+    self.assertEqual(out, [-0.3] * 20)
+    out = feed(s, [-0.3] * 20, a_lead_k=0.0)    # release + resumed corridor
+    self.assertEqual(out, [-0.3] * 20)
+    self.assertFalse(s.frozen)
+
+  def test_freeze_tracks_trend_while_frozen(self):
+    # the command ramps during the freeze; because the trend tracks
+    # it, holding the command after release is still exactly identity
+    # (a held stale trend would leave a corridor offset for seconds)
+    s = activated(cmd=0.0)
+    ramp = [-0.1 * i for i in range(1, 11)]     # 0 -> -1.0 during the freeze
+    out = [s.update(c, DT, True, 5.0, 15.0, -0.8, False) for c in ramp]
+    self.assertEqual(out, ramp)
+    out = feed(s, [-1.0] * 6, a_lead_k=0.0)     # release dwell, then release frame
+    self.assertEqual(out, [-1.0] * 6)
+    self.assertFalse(s.frozen)
+    out = feed(s, [-1.0] * 100)                 # corridor resumed, trend == command
+    self.assertEqual(out, [-1.0] * 100)
+
+  def test_freeze_release_needs_sustained_recovery(self):
+    s = activated(cmd=-0.3)
+    feed(s, [-0.3] * 5, a_lead_k=-0.6)
+    self.assertTrue(s.frozen)
+    # 0.25 s above the release level is not enough
+    feed(s, [-0.3] * 5, a_lead_k=-0.2)
+    self.assertTrue(s.frozen)
+    # a dip into the hysteresis band restarts the release count, and
+    # a command step there still passes through exactly (frozen)
+    out = s.update(-0.9, DT, True, 5.0, 15.0, -0.35, False)
+    self.assertEqual(out, -0.9)
+    self.assertTrue(s.frozen)
+    # another 0.25 s above the level: still not enough
+    feed(s, [-0.9] * 5, a_lead_k=-0.2)
+    self.assertTrue(s.frozen)
+    # the frame that completes 0.30 s is the release frame: it still
+    # passes through exactly, with the trend anchored at the command
+    out = s.update(-0.9, DT, True, 5.0, 15.0, -0.2, False)
+    self.assertEqual(out, -0.9)
+    self.assertFalse(s.frozen)
+    # and the corridor is live again on the next frame: a step to
+    # -2.4 from the -0.9 trend is pulled back by exactly w*(1-leak)
+    out = s.update(-2.4, DT, True, 5.0, 15.0, 0.0, False)
+    self.assertAlmostEqual(out, -2.4 + CONGESTION_DEADBAND_W * (1 - CONGESTION_DEADBAND_LEAK), places=9)
+
+  def test_freeze_no_flap_under_threshold_oscillation(self):
+    s = activated(cmd=-0.3)
+    # aLeadK dithering across the entry level but never above the
+    # release level: the freeze latches once and never releases, so
+    # every output is the raw command even as the command moves
+    cmds = [-0.3 - 0.01 * (i % 7) for i in range(200)]
+    for i, c in enumerate(cmds):
+      a_lead_k = -0.45 if i % 2 == 0 else -0.35
+      out = s.update(c, DT, True, 5.0, 15.0, a_lead_k, False)
+      self.assertEqual(out, c)
+    self.assertTrue(s.frozen)
+    # dithering across the release level in single frames: the 0.3 s
+    # dwell never accumulates, the freeze still never releases
+    for i, c in enumerate(cmds):
+      a_lead_k = -0.45 if i % 2 == 0 else -0.25
+      out = s.update(c, DT, True, 5.0, 15.0, a_lead_k, False)
+      self.assertEqual(out, c)
+    self.assertTrue(s.frozen)
+
+  def test_freeze_entry_before_activation(self):
+    # the regime opens with the lead already braking: passthrough
+    # during the enable dwell and after, no shaping state engages
+    s = CongestionSyncShaping()
+    out = [s.update(-0.8, DT, True, 5.0, 15.0, -0.8, False) for _ in range(20)]
+    self.assertEqual(out, [-0.8] * 20)
+    self.assertTrue(s.active)      # dwell met; state is the frozen passthrough
+    self.assertTrue(s.frozen)
+    # recovery releases the freeze and the corridor then shapes
+    feed(s, [-0.8] * 6, a_lead_k=0.0)
+    self.assertFalse(s.frozen)
+    out = s.update(-2.3, DT, True, 5.0, 15.0, 0.0, False)
+    self.assertAlmostEqual(out, -2.3 + CONGESTION_DEADBAND_W * (1 - CONGESTION_DEADBAND_LEAK), places=9)
+
+  def test_freeze_cleared_on_regime_exit_and_reset(self):
+    s = activated(cmd=-0.3)
+    feed(s, [-0.3] * 5, a_lead_k=-0.6)
+    self.assertTrue(s.frozen)
+    out = s.update(-0.3, DT, False, 5.0, 15.0, -0.6, False)  # lead lost
+    self.assertEqual(out, -0.3)
+    self.assertFalse(s.frozen)
+    self.assertFalse(s.active)
+    # re-entry needs the full enable dwell again
+    feed(s, [-0.3] * 9, a_lead_k=-0.6)
+    self.assertFalse(s.active)
+    s = activated(cmd=-0.3)
+    feed(s, [-0.3] * 5, a_lead_k=-0.6)
+    s.reset()
+    self.assertFalse(s.frozen)
+    self.assertFalse(s.active)
 
 
 if __name__ == "__main__":

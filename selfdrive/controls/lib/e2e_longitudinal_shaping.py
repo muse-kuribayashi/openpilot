@@ -316,3 +316,164 @@ class FreeAccelBuildup:
   def track(self, a_cmd):
     self.x = a_cmd
     return a_cmd
+
+
+# Congestion sync shaping (2026-12-09, additional longitudinal stream 1;
+# design and measurements: comma-four-data/drive-20261209-evening/
+# CONGESTION-DESIGN.md). In low-speed following the fork answers the
+# lead's mid-band wobble (5-12 s period) at about twice Mo's gain
+# (measured G 0.76 vs Mo's 0.38, acceleration-domain CSD), while its
+# trend following is already close to his (0.86 vs 0.80). A linear
+# filter cannot separate bands only ~3x apart without taxing the
+# trend, so the shaping is a nonlinear corridor around a slow trend
+# of the command itself: deviations within +/-0.15 m/s^2 of the trend
+# leak through at 1/4, larger deviations pass with only the corridor
+# width as a transient offset (0.15 * (1 - 0.25) = 0.1125 m/s^2,
+# decaying with the trend's tau = 3.0 s). A genuine command step
+# therefore reaches the car essentially undelayed, while small wobble
+# is damped - Mo's "fast but small reaction, full response to real
+# movement" shape. The output always lies between the trend and the
+# raw command, so the shaping can never exceed the command it was
+# given in either direction: the ceiling (item 1), the closing gain
+# (item 3) and the close-band cap (item 4) upstream keep their
+# guarantees. The regime gate (lead present, v_ego <= 8.0 m/s,
+# dRel <= 32 m, gap time < 4.5 s, no shouldStop) is speed-separated
+# from the surge pool (>= 40 km/h), so the shaping is structurally
+# inert there.
+#
+# Braking freeze (redesign, CONGESTION-DESIGN.md section 10). The
+# first implementation exempted only aLeadK <= -1.0 (bypass +
+# re-anchor, as items 3)/4)) and FAILED the G2 guard-window gate:
+# the 2026-12-08 morning genuine-braking event builds up and recovers
+# through aLeadK in (-1.0, -0.4) at congestion-regime speeds, and the
+# corridor's trend lag perturbed exactly those shoulders (59 frames,
+# max 0.1125 m/s^2) - weaker on the way in, stronger on the way out.
+# The exemption claim "bit-identical by construction" was falsified
+# for the shoulders, so the freeze replaces it: whenever aLeadK is
+# below -0.4 the corridor is frozen - the output IS the raw command
+# and the trend tracks the command frame by frame (which subsumes
+# the old <= -1.0 bypass + re-anchor). The freeze releases only after
+# aLeadK has recovered above -0.3 for a 0.3 s dwell (hysteresis band
+# -0.4..-0.3, so an aLeadK dithering around either threshold cannot
+# flap the state), and the release frame itself passes through with
+# the trend anchored at the command. Both boundaries are therefore
+# bumpless by construction: on every frozen frame and on the release
+# frame the output equals the raw command exactly, and the corridor
+# resumes from a zero deviation. Regime exit (lead lost / too fast /
+# too far / shouldStop) and planner resets clear the freeze with the
+# rest of the state.
+CONGESTION_MAX_SPEED = 8.0       # [m/s] regime gate: ego speed at/below this
+CONGESTION_MAX_D_REL = 32.0      # [m] regime gate: lead distance at/below this
+CONGESTION_MAX_GAP_TIME = 4.5    # [s] regime gate: gap time (dRel / max(v_ego, 1)) below this
+CONGESTION_ENABLE_DWELL = 0.5    # [s] gate conditions must hold this long before activation
+CONGESTION_TREND_TAU = 3.0       # [s] first-order trend lag on the command
+CONGESTION_DEADBAND_W = 0.15     # [m/s^2] corridor half-width around the trend
+CONGESTION_DEADBAND_LEAK = 0.25  # [-] fraction of an in-corridor deviation that passes
+CONGESTION_FREEZE_A_LEAD_K = -0.4        # [m/s^2] freeze entry: aLeadK below this
+CONGESTION_FREEZE_RELEASE_A_LEAD_K = -0.3  # [m/s^2] freeze exit needs aLeadK above this
+CONGESTION_FREEZE_RELEASE_DWELL = 0.3      # [s] ... sustained this long
+
+
+class CongestionSyncShaping:
+  """Congestion sync shaping (stateful, one instance per planner).
+  See the section header above and CONGESTION-DESIGN.md.
+
+  update() is called once per planner cycle with the command after
+  items 1-4 and returns the shaped command. While the regime gate is
+  closed the command passes through untouched and no state is kept
+  (the trend is re-initialised on the next activation, so engagement
+  is bumpless). While shouldStop stands the stop logic owns the
+  regime: the gate stays closed and the shaping is frozen out. While
+  the braking freeze is latched (aLeadK < -0.4, release above -0.3
+  after a dwell) the command passes through untouched and the trend
+  tracks it, so genuine-braking build-ups, cores and recoveries are
+  all bit-identical."""
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self._trend = None      # trend of the command [m/s^2], None while inactive
+    self._dwell = 0.0       # [s] regime conditions continuously satisfied
+    self._active = False
+    self._frozen = False    # braking freeze latched (aLeadK < -0.4 seen)
+    self._freeze_release = 0.0  # [s] aLeadK continuously above the release level
+
+  @property
+  def active(self):
+    return self._active
+
+  @property
+  def frozen(self):
+    return self._frozen
+
+  def update(self, a_cmd, dt, lead_status, v_ego, d_rel, a_lead_k, should_stop):
+    gap_time = d_rel / max(v_ego, 1.0)
+    gate_open = (lead_status and v_ego <= CONGESTION_MAX_SPEED and d_rel <= CONGESTION_MAX_D_REL
+                 and gap_time < CONGESTION_MAX_GAP_TIME and not should_stop)
+    if not gate_open:
+      # Lead lost / too fast / too far / stopping: release immediately
+      # and keep no state, exactly as the design specifies.
+      self.reset()
+      return a_cmd
+
+    self._dwell += dt
+
+    # (dwell sums dt in floating point: 10 x 0.05 lands a hair under
+    # 0.5, hence the nanosecond-scale tolerance on the comparison)
+    dwell_met = self._dwell >= CONGESTION_ENABLE_DWELL - 1e-9
+
+    # Braking freeze: latch below -0.4 (this subsumes the genuine-
+    # braking core at aLeadK <= -1.0), release only above -0.3 held
+    # for the release dwell. The band between the two levels is the
+    # hysteresis: while frozen, any frame at/below -0.3 restarts the
+    # release count, so threshold dithering cannot flap the state.
+    if a_lead_k < CONGESTION_FREEZE_A_LEAD_K:
+      self._frozen = True
+      self._freeze_release = 0.0
+    elif self._frozen:
+      if a_lead_k > CONGESTION_FREEZE_RELEASE_A_LEAD_K:
+        self._freeze_release += dt
+        if self._freeze_release >= CONGESTION_FREEZE_RELEASE_DWELL - 1e-9:
+          self._frozen = False
+          self._freeze_release = 0.0
+          # Release frame: pass through with the trend anchored at
+          # the command, exactly like activation - the corridor
+          # resumes next frame from a zero deviation.
+          if dwell_met:
+            self._active = True
+            self._trend = a_cmd
+          return a_cmd
+      else:
+        self._freeze_release = 0.0
+
+    if self._frozen:
+      # Frozen: the output is the raw command and the trend tracks it
+      # frame by frame, so the state is continuous across the exit
+      # boundary (no stale-trend step when the corridor resumes).
+      if dwell_met:
+        self._active = True
+        self._trend = a_cmd
+      return a_cmd
+
+    if not self._active:
+      if not dwell_met:
+        return a_cmd
+      # Activation: initialise the trend at the current command, so
+      # this frame's output equals the command (bumpless).
+      self._active = True
+      self._trend = a_cmd
+      return a_cmd
+
+    # Corridor around the trend: the trend tracks the command with a
+    # first-order lag (same discretisation as the design's fit), small
+    # deviations leak at CONGESTION_DEADBAND_LEAK, large ones pass
+    # with only the corridor width held back.
+    self._trend += (dt / (CONGESTION_TREND_TAU + dt)) * (a_cmd - self._trend)
+    dev = a_cmd - self._trend
+    if abs(dev) <= CONGESTION_DEADBAND_W:
+      dev_out = CONGESTION_DEADBAND_LEAK * dev
+    else:
+      dev_out = (1.0 if dev > 0.0 else -1.0) * (CONGESTION_DEADBAND_LEAK * CONGESTION_DEADBAND_W
+                                                + abs(dev) - CONGESTION_DEADBAND_W)
+    return self._trend + dev_out
