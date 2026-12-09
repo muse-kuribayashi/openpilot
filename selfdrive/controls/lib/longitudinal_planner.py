@@ -18,7 +18,7 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (LAUNCH_ARM_MAX_V, LAUNCH_WINDOW_S,
-  StopApproachShaper, apply_closing_gain, apply_launch_floor, blend_rescue_active, launch_floor_active)
+  FreeAccelBuildup, StopApproachShaper, apply_closing_gain, apply_launch_floor, blend_rescue_active, launch_floor_active)
 
 A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -78,6 +78,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.output_should_stop = False
     self.launch_timer = 0.0  # e2e launch assist window (N-BOX only, see update())
     self.stop_approach_shaper = StopApproachShaper()  # local mod (2026-12-09): e2e stage-5 state, N-BOX only use
+    self.free_accel_buildup = FreeAccelBuildup()  # e2e free-accel build-up lag (N-BOX only, see update())
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -218,10 +219,13 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     # local mod (2026-12-09): the launch assist window (item 2 below) is
     # cleared whenever the planner resets, so a stale window can never
-    # survive a disengagement. Output-neutral outside the e2e block.
+    # survive a disengagement. The free-accel build-up state (item 6
+    # below) tracks the current output for the same reason. Both are
+    # output-neutral outside the e2e block.
     if reset_state and self.CP.carFingerprint == "HONDA_NBOX_2G":
       self.launch_timer = 0.0
       self.stop_approach_shaper.reset()  # local mod (2026-12-09): stage-5 state never survives a reset
+      self.free_accel_buildup.track(self.output_a_target)
 
     # local mod (2026-12-09): Mo-feel shaping of the e2e blend, N-BOX only.
     # Runs only while is_e2e is active (Experimental Mode, incl. DEC blended),
@@ -304,6 +308,24 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.output_a_target = self.stop_approach_shaper.update(self.output_a_target, v_ego,
                                                               lead_one.status, lead_one.vRel,
                                                               lead_one.dRel, lead_one.aLeadK, self.fcw)
+
+      # 6) free-accel build-up (型2): with no lead and a real set-speed
+      # deficit, fit the command's rise to Mo's measured build-up
+      # profile (one-pole lag, tau by speed - see FreeAccelBuildup in
+      # e2e_longitudinal_shaping.py). The ceiling (step 1) is
+      # untouched - this shapes the approach to the level, never the
+      # level. Its gate (no lead, positive command) and 5)'s gate
+      # (stopped lead, negative command) are mutually exclusive on
+      # every frame, so running last cannot interact with 5): while
+      # the gate is closed the state tracks the final command, so
+      # engagement never starts from a stale value. Downward moves and
+      # any lead/reset pass instantly.
+      if (not lead_one.status and self.output_a_target > 0.0 and v_ego >= 2.0
+          and not self.output_should_stop
+          and v_cruise - v_ego >= 0.5):
+        self.output_a_target = self.free_accel_buildup.update(self.output_a_target, v_ego, self.dt)
+      else:
+        self.free_accel_buildup.track(self.output_a_target)
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')
