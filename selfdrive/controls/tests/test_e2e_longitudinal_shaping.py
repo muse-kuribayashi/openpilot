@@ -7,13 +7,25 @@ from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (CLOSING_G
                                                                        LAUNCH_MAX_V,
                                                                        LAUNCH_WINDOW_S,
                                                                        SMALL_COMMAND_MAX,
+                                                                       STOP_APPROACH_FLOOR_BP,
+                                                                       STOP_APPROACH_FLOOR_VALS,
+                                                                       STOP_APPROACH_GAP,
+                                                                       STOP_APPROACH_MAX_D_STOP,
+                                                                       STOP_APPROACH_MAX_V,
                                                                        SURGE_GAP_ERROR_MAX,
+                                                                       StopApproachShaper,
                                                                        apply_closing_gain,
                                                                        apply_launch_floor,
                                                                        blend_rescue_active,
                                                                        gap_error,
                                                                        launch_ceiling,
-                                                                       launch_floor_active)
+                                                                       launch_floor_active,
+                                                                       stop_approach_floor)
+
+try:
+  from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import BrakeOnsetShaper
+except ImportError:
+  BrakeOnsetShaper = None
 
 
 class TestClosingGainZeroStop(unittest.TestCase):
@@ -167,6 +179,136 @@ class TestLaunchFloorActive(unittest.TestCase):
     # d_rel == 4.0 exactly: too close (not active)
     self.assertFalse(launch_floor_active(2.0, 1.0, True, 0.5, 0.0, 4.0))
     self.assertTrue(launch_floor_active(2.0, 1.0, True, 0.5, 0.0, 4.1))
+
+
+class TestStopApproachFloor(unittest.TestCase):
+  def test_breakpoints_exact(self):
+    for bp, val in zip(STOP_APPROACH_FLOOR_BP, STOP_APPROACH_FLOOR_VALS):
+      self.assertAlmostEqual(stop_approach_floor(bp), val)
+
+  def test_midpoint_interpolates(self):
+    # d_stop = 3.5 is halfway between 2 (-0.58) and 5 (-0.50)
+    self.assertAlmostEqual(stop_approach_floor(3.5), -0.54)
+
+  def test_relaxes_monotonically_with_distance(self):
+    vals = [stop_approach_floor(d) for d in STOP_APPROACH_FLOOR_BP]
+    self.assertEqual(vals, sorted(vals))
+
+
+def _stopped_lead(shaper, cmd, v_ego=2.0, d_rel=9.0, a_lead_k=0.0):
+  """One frame closing on a stopped lead (v_rel = -v_ego)."""
+  return shaper.update(cmd, v_ego, True, -v_ego, d_rel, a_lead_k, False)
+
+
+class TestStopApproachGate(unittest.TestCase):
+  def setUp(self):
+    self.shaper = StopApproachShaper()
+
+  def test_cap_binds_on_shallow_command(self):
+    # d_rel 9.0 -> d_stop 4.5 -> floor -0.5133; v = 2.0 -> full release factor
+    self.assertAlmostEqual(_stopped_lead(self.shaper, -0.2), stop_approach_floor(4.5))
+
+  def test_deeper_command_untouched(self):
+    self.assertEqual(_stopped_lead(self.shaper, -0.9), -0.9)
+
+  def test_positive_command_untouched(self):
+    self.assertEqual(_stopped_lead(self.shaper, 0.3), 0.3)
+
+  def test_no_lead_untouched(self):
+    self.assertEqual(self.shaper.update(-0.2, 2.0, False, 0.0, 9.0, 0.0, False), -0.2)
+
+  def test_moving_lead_untouched(self):
+    # v_lead = 2.0 - 1.4 = 0.6 >= 0.5: not a stopped lead
+    self.assertEqual(self.shaper.update(-0.2, 2.0, True, -1.4, 9.0, 0.0, False), -0.2)
+
+  def test_speed_ceiling_boundary(self):
+    self.assertEqual(_stopped_lead(self.shaper, -0.2, v_ego=STOP_APPROACH_MAX_V + 0.01), -0.2)
+    self.assertAlmostEqual(_stopped_lead(self.shaper, -0.2, v_ego=STOP_APPROACH_MAX_V),
+                           stop_approach_floor(4.5))
+
+  def test_crawl_release_ramps_to_zero(self):
+    # v = 0.55 -> release factor (0.55 - 0.30) / 0.5 = 0.5; d_stop = 0 -> floor -0.68 * 0.5
+    out = _stopped_lead(self.shaper, -0.1, v_ego=0.55, d_rel=STOP_APPROACH_GAP)
+    self.assertAlmostEqual(out, -0.34)
+    # at/below the minimum speed the stage is fully released
+    self.assertEqual(_stopped_lead(self.shaper, -0.1, v_ego=0.35, d_rel=STOP_APPROACH_GAP), -0.1)
+
+  def test_distance_bounds(self):
+    far = STOP_APPROACH_GAP + STOP_APPROACH_MAX_D_STOP
+    self.assertEqual(_stopped_lead(self.shaper, -0.2, d_rel=far + 0.1), -0.2)
+    self.assertAlmostEqual(_stopped_lead(self.shaper, -0.2, d_rel=far), stop_approach_floor(12.0))
+    # already inside the stop gap: no shaping
+    self.assertEqual(_stopped_lead(self.shaper, -0.2, d_rel=STOP_APPROACH_GAP - 0.1), -0.2)
+
+
+class TestStopApproachLockout(unittest.TestCase):
+  def setUp(self):
+    self.shaper = StopApproachShaper()
+
+  def test_genuine_braking_locks_out_rest_of_stop(self):
+    self.assertEqual(_stopped_lead(self.shaper, -1.8, a_lead_k=-1.3), -1.8)
+    # the lead has stopped now, but this stop stays unshaped
+    self.assertEqual(_stopped_lead(self.shaper, -0.2), -0.2)
+    # standstill re-arms; the next stop is shaped again
+    self.assertEqual(_stopped_lead(self.shaper, -0.2, v_ego=0.05), -0.2)
+    self.assertAlmostEqual(_stopped_lead(self.shaper, -0.2), stop_approach_floor(4.5))
+
+  def test_strong_command_locks_out(self):
+    self.assertEqual(_stopped_lead(self.shaper, -1.6), -1.6)
+    self.assertEqual(_stopped_lead(self.shaper, -0.2), -0.2)
+
+  def test_fcw_locks_out(self):
+    self.assertEqual(self.shaper.update(-0.2, 2.0, True, -2.0, 9.0, 0.0, True), -0.2)
+    self.assertEqual(_stopped_lead(self.shaper, -0.2), -0.2)
+
+  def test_lead_departure_rearms(self):
+    self.assertEqual(_stopped_lead(self.shaper, -1.8, a_lead_k=-1.3), -1.8)
+    # lead pulls away (v_lead = 2.0 - 0.5 = 1.5 > 1.0): re-arm
+    self.assertEqual(self.shaper.update(0.1, 2.0, True, -0.5, 9.0, 0.0, False), 0.1)
+    self.assertAlmostEqual(_stopped_lead(self.shaper, -0.2), stop_approach_floor(4.5))
+
+  def test_reset_clears_lockout(self):
+    self.assertEqual(_stopped_lead(self.shaper, -1.8, a_lead_k=-1.3), -1.8)
+    self.shaper.reset()
+    self.assertAlmostEqual(_stopped_lead(self.shaper, -0.2), stop_approach_floor(4.5))
+
+
+class TestStopApproachSmoothness(unittest.TestCase):
+  def test_drel_jitter_bounded_output_steps(self):
+    import math
+    shaper = StopApproachShaper()
+    prev = None
+    max_step = 0.0
+    for i in range(200):
+      d_rel = 5.5 + 0.3 * math.sin(2 * math.pi * i / 20.0)  # +-0.3 m at 1 Hz, 20 Hz frames
+      out = shaper.update(-0.25, 2.0, True, -2.0, d_rel, 0.0, False)
+      if prev is not None:
+        max_step = max(max_step, abs(out - prev))
+      prev = out
+    self.assertLess(max_step, 0.02)
+
+
+@unittest.skipUnless(BrakeOnsetShaper is not None, "brake-onset stage not in this tree yet")
+class TestStopApproachComposition(unittest.TestCase):
+  def _chain(self, onset, stopper, cmd, v_ego, v_rel, d_rel, a_lead_k):
+    mid = onset.update(cmd, 0.05, True, a_lead_k, False)
+    return stopper.update(mid, v_ego, True, v_rel, d_rel, a_lead_k, False)
+
+  def test_terminal_profile_takes_precedence_over_onset_coast(self):
+    onset, stopper = BrakeOnsetShaper(), StopApproachShaper()
+    # gentle onset at crawl speed toward a stopped lead: the onset
+    # shaper floors at its -0.25 coast, the stop-approach cap then
+    # firms the command to Mo's terminal plateau
+    self._chain(onset, stopper, 0.1, 2.0, -2.0, 9.0, 0.0)
+    out = self._chain(onset, stopper, -0.35, 2.0, -2.0, 9.0, 0.0)
+    self.assertAlmostEqual(out, stop_approach_floor(4.5))
+
+  def test_genuine_braking_bit_identical_through_both(self):
+    onset, stopper = BrakeOnsetShaper(), StopApproachShaper()
+    self.assertEqual(self._chain(onset, stopper, -0.2, 8.0, -8.0, 30.0, -0.2), -0.2)
+    self.assertEqual(self._chain(onset, stopper, -1.8, 8.0, -8.0, 30.0, -1.6), -1.8)
+    # the crawl after the event stays unshaped by both stages
+    self.assertEqual(self._chain(onset, stopper, -0.25, 2.0, -2.0, 9.0, 0.0), -0.25)
 
 
 if __name__ == "__main__":

@@ -148,3 +148,117 @@ def apply_launch_floor(a_cmd, model_cmd, v_ego):
   launch ceiling: max(a_cmd, min(model_cmd, launch_ceiling(v_ego))).
   Never lowers the command and never exceeds the model's request."""
   return max(a_cmd, min(model_cmd, launch_ceiling(v_ego)))
+
+
+# Stop-approach shaping (2026-12-09, type-fit stream 3; design and
+# measurements: comma-four-data/drive-20261209-evening/STOP-APPROACH.md).
+# Mo's manual stops behind a stopped lead (85 clean episodes fitted
+# from mo-driving-model/dataset_v2.npz) hold a firm, nearly flat decel
+# plateau into the stop: about -0.57 m/s^2 from 20 m out, -0.66 in the
+# last 5 m, -0.8 in the last half metre, arriving at 1.86 / 1.19 /
+# 0.85 m/s at 5 / 2 / 1 m before the stop point. The fork's engaged
+# stops (route 1208am_4c, 9 clean episodes, plus the 1207eve_4a
+# stop-hold) command roughly half of that and taper away terminally
+# (-0.29 at 10-14 m, -0.19 at 1-2 m, -0.13 in the last metre),
+# arriving at only 1.2 / 0.72 / 0.53 m/s - a long, spongy crawl-in.
+# In the terminal regime only (lead stopped, ego at crawl speed,
+# <= 12 m of travel left to the stop point) the command is therefore
+# capped at Mo's plateau, converted from his realised accel to the
+# command domain (the car realises about 0.05-0.10 m/s^2 more decel
+# than commanded in this regime): the cap can only firm a shallower
+# command toward his profile, never deepen one past it, and the
+# profile itself stays inside the gentle-braking envelope the G1
+# verification already covers.
+#
+# This is the one shaping stage that can deepen a command, so its
+# gate is the narrowest of the set, and it carries the family's
+# genuine-braking protection as a lockout rather than a per-frame
+# bypass: any frame with the lead genuinely braking (aLeadK <= -1.0,
+# as items 3)/4)), a command at/below -1.5, or FCW disarms the stage
+# for the remainder of that stop (re-armed at standstill, when the
+# lead pulls away, or when the situation dissolves), so the G1/G2
+# guard windows - and the tail of any stop that began as genuine
+# braking - stay bit-identical by construction, not by window luck.
+# Composition with the brake-onset stage (BRAKE-ONSET.md): the onset
+# shaper floors gentle braking initiations in the time domain and is
+# bypassed by shouldStop; this stage caps the terminal phase in the
+# distance domain. This stage must run AFTER the onset stage: in the
+# small overlap (a re-crossing onset inside the committed-stop
+# regime) the terminal profile takes precedence, because the onset
+# coast level (-0.25) is Mo's initiation value at speed, while his
+# terminal value is the plateau below. The launch floor cannot
+# overlap (it needs a departing or absent lead and only raises
+# positive-side commands; this stage needs a stopped lead and only
+# touches negative ones), and at standstill this stage is released
+# (v_ego <= STOP_APPROACH_MIN_V) so the hold/launch logic owns the
+# car.
+STOP_APPROACH_GAP = 4.5          # [m] stop-point offset: d_stop = dRel - this
+                                 # (measured hold gaps: fork 4.9 m, Mo 4.8 m)
+STOP_APPROACH_MAX_V = 3.2        # [m/s] terminal regime speed ceiling
+STOP_APPROACH_MIN_V = 0.35       # [m/s] below this the hold/launch logic owns the car
+STOP_APPROACH_MAX_D_STOP = 12.0  # [m] travel left to the stop point where the cap ends
+STOP_APPROACH_LEAD_STOPPED_V = 0.5   # [m/s] lead slower than this counts as stopped
+STOP_APPROACH_REARM_V_LEAD = 1.0     # [m/s] lead faster than this re-arms after a lockout
+STOP_APPROACH_GENUINE_A_LEAD_K = -1.0  # aLeadK at/below this locks out (as items 3)/4))
+STOP_APPROACH_STRONG_CMD = -1.5      # [m/s^2] commands at/below this lock out
+STOP_APPROACH_FLOOR_BP = [0., 2., 5., 8., 12.]              # [m] d_stop breakpoints
+STOP_APPROACH_FLOOR_VALS = [-0.68, -0.58, -0.50, -0.45, -0.40]  # [m/s^2] Mo's plateau, command domain
+
+
+def stop_approach_floor(d_stop):
+  """Terminal decel cap [m/s^2] at d_stop [m] of travel left to the
+  stop point (piecewise-linear on STOP_APPROACH_FLOOR_BP)."""
+  return float(np.interp(d_stop, STOP_APPROACH_FLOOR_BP, STOP_APPROACH_FLOOR_VALS))
+
+
+class StopApproachShaper:
+  """Stateful stop-approach shaping (stage 5). The planner owns one
+  instance, steps it once per cycle with the post-stage-4 command as
+  the LAST step of the e2e shaping block, and calls reset() whenever
+  the planner state resets (or e2e is inactive) - the same contract
+  as BrakeOnsetShaper, so no state is ever carried across
+  engagements. The only state is the genuine-braking lockout."""
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self._locked_out = False
+
+  def update(self, cmd, v_ego, lead_status, v_rel, d_rel, a_lead_k, fcw):
+    """Shape one frame. cmd: command after the earlier stages
+    [m/s^2]; v_ego [m/s]; lead_status / v_rel / d_rel / a_lead_k:
+    leadOne fields; fcw: the planner's FCW flag. Returns the shaped
+    command: identical to cmd unless the terminal gate is open, and
+    never shallower than Mo's plateau while it is."""
+    cmd = float(cmd)
+    v_lead = v_ego + v_rel
+
+    # Genuine-braking family protection: full pass-through, and the
+    # stage stays disarmed for the rest of this stop.
+    if fcw or (lead_status and a_lead_k <= STOP_APPROACH_GENUINE_A_LEAD_K) \
+        or cmd <= STOP_APPROACH_STRONG_CMD:
+      self._locked_out = True
+      return cmd
+
+    if self._locked_out:
+      if (not lead_status) or v_lead > STOP_APPROACH_REARM_V_LEAD \
+          or v_ego < 0.1 or v_ego > 4.0:
+        self._locked_out = False
+      else:
+        return cmd
+
+    if not lead_status or cmd >= 0.0:
+      return cmd
+    if v_lead >= STOP_APPROACH_LEAD_STOPPED_V:
+      return cmd
+    if not (STOP_APPROACH_MIN_V < v_ego <= STOP_APPROACH_MAX_V):
+      return cmd
+    d_stop = d_rel - STOP_APPROACH_GAP
+    if d_stop < 0.0 or d_stop > STOP_APPROACH_MAX_D_STOP:
+      return cmd
+
+    # Release the cap smoothly into standstill so the final hold is
+    # never a jolt: full authority above 0.8 m/s, none at 0.3 m/s.
+    release = float(np.clip((v_ego - 0.30) / 0.5, 0.0, 1.0))
+    return min(cmd, stop_approach_floor(d_stop) * release)
