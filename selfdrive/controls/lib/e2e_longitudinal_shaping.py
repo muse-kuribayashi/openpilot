@@ -50,6 +50,8 @@
 # unit-tested and replayed offline. Nothing here runs on the classic
 # path: the planner only calls these while its N-BOX + e2e gate is open.
 
+import numpy as np
+
 CLOSING_GAIN = 0.173             # fitted closing-speed gain [1/s] (policy_fit.json)
 CLOSING_GAIN_FLOOR = -0.5        # [m/s^2] gain floor for strong commands
 SMALL_COMMAND_MAX = 0.2          # [m/s^2] a_ceil at/below this gets the zero-stop floor
@@ -91,3 +93,58 @@ def blend_rescue_active(lead_status, v_rel, d_rel, v_ego):
   so the signature still matches the planner call site and the
   offline replay harness unchanged."""
   return not lead_status
+
+
+# Launch assist (2026-12-09, additional longitudinal stream 3).
+# From a commanded stop, the e2e launch inherits two measured lags
+# (comma-four-data/drive-20261209-evening/LAUNCH-DESIGN.md): the blend
+# follows the MPC's obstacle ramp while the model asks for much more
+# (measured model requests 0.5-1.7 m/s^2 at stop-hold releases vs the
+# stack's 0.1-0.7), and the 0.7 m/s^2 low-speed clip binds outright
+# when the lead departs freely. Mo's own stopped-lead launches realise
+# 0.75-0.87 m/s^2 over 0.3-2.5 m/s; the fork's stop-hold resumes
+# realise 0.43-0.61 there and reach only about half of Mo's speed
+# 2-3 s after moving off. During a short window after a stop release,
+# the command is therefore floored at the model's own request, capped
+# by a launch ceiling fitted to Mo's stopped-lead launch profile. The
+# floor only ever raises the command (every earlier shaping item only
+# lowers it), never above the model's request, and it is bypassed
+# exactly like items 3)/4) when the lead is genuinely braking, plus
+# whenever the lead is closing or too close - so it cannot act in any
+# braking or approach situation, and the approach/surge pools (which
+# live at speed) are out of reach by construction (v_ego < 3.0).
+LAUNCH_WINDOW_S = 4.0            # [s] window after the last standstill stop command
+LAUNCH_ARM_MAX_V = 0.5           # [m/s] the window arms only at standstill (== CP.vEgoStopping)
+LAUNCH_MAX_V = 3.0               # [m/s] the floor never acts at or above this speed
+LAUNCH_MIN_D_REL = 4.0           # [m] with a lead, the floor needs at least this gap
+LAUNCH_CEIL_BP = [0., 1.25, 2.0, 3.0]          # [m/s]
+LAUNCH_CEIL_VALS = [0.80, 0.85, 0.80, 0.72]    # [m/s^2] Mo's stopped-lead profile; the
+                                               # 3.0 point joins the e2e ceiling (0.715)
+
+
+def launch_ceiling(v_ego):
+  """Launch-window accel ceiling [m/s^2] at v_ego [m/s]."""
+  return float(np.interp(v_ego, LAUNCH_CEIL_BP, LAUNCH_CEIL_VALS))
+
+
+def launch_floor_active(window_t, v_ego, lead_status, v_rel, a_lead_k, d_rel):
+  """Launch-assist gate. window_t is the planner's remaining launch
+  window [s] (armed while a stop is commanded at standstill, decaying
+  over LAUNCH_WINDOW_S). True only inside the window, below
+  LAUNCH_MAX_V, and - with a lead present - only while the lead is not
+  closing (v_rel > -0.3), not genuinely braking (a_lead_k > -1.0, the
+  same bypass as items 3)/4)) and not too close (d_rel > 4.0 m, clear
+  of the close band)."""
+  if window_t <= 0.0 or v_ego >= LAUNCH_MAX_V:
+    return False
+  if lead_status:
+    if v_rel <= -0.3 or a_lead_k <= -1.0 or d_rel <= LAUNCH_MIN_D_REL:
+      return False
+  return True
+
+
+def apply_launch_floor(a_cmd, model_cmd, v_ego):
+  """Floor the command at the model's own request, capped by the
+  launch ceiling: max(a_cmd, min(model_cmd, launch_ceiling(v_ego))).
+  Never lowers the command and never exceeds the model's request."""
+  return max(a_cmd, min(model_cmd, launch_ceiling(v_ego)))

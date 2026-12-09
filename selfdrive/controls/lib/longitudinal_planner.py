@@ -17,7 +17,8 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
-from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import apply_closing_gain, blend_rescue_active
+from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (LAUNCH_ARM_MAX_V, LAUNCH_WINDOW_S,
+  apply_closing_gain, apply_launch_floor, blend_rescue_active, launch_floor_active)
 
 A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -75,6 +76,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.prev_accel_clip = [ACCEL_MIN, ACCEL_MAX]
     self.output_a_target = 0.0
     self.output_should_stop = False
+    self.launch_timer = 0.0  # e2e launch assist window (N-BOX only, see update())
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -212,16 +214,50 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.output_a_target = np.clip(output_a_target, accel_clip[0], accel_clip[1])
     self.prev_accel_clip = accel_clip
 
+    # local mod (2026-12-09): the launch assist window (item 2 below) is
+    # cleared whenever the planner resets, so a stale window can never
+    # survive a disengagement. Output-neutral outside the e2e block.
+    if reset_state and self.CP.carFingerprint == "HONDA_NBOX_2G":
+      self.launch_timer = 0.0
+
     # local mod (2026-12-09): Mo-feel shaping of the e2e blend, N-BOX only.
     # Runs only while is_e2e is active (Experimental Mode, incl. DEC blended),
     # downstream of the min(model, MPC) blend and the standard clip. The
     # classic path (Experimental Mode OFF) never enters here and keeps the
     # 1.75-era behaviour exactly.
     if self.CP.carFingerprint == "HONDA_NBOX_2G" and not reset_state and self.is_e2e(sm):
+      # Launch window bookkeeping for item 2): arm while a stop is being
+      # commanded at standstill, decay over LAUNCH_WINDOW_S otherwise.
+      if self.output_should_stop and v_ego < LAUNCH_ARM_MAX_V:
+        self.launch_timer = LAUNCH_WINDOW_S
+      elif self.launch_timer > 0.0:
+        self.launch_timer = max(0.0, self.launch_timer - self.dt)
       # 1) candidate A accel ceiling: lowers positive commands only.
       self.output_a_target = min(self.output_a_target, get_max_accel_e2e(v_ego))
 
-      # 2) closing-speed gain from Mo's fitted following policy
+      lead_one = sm['radarState'].leadOne
+
+      # 2) launch assist. From a commanded stop the blend inherits the
+      # MPC's obstacle ramp (measured command 0.10 -> 0.71 over ~4 s at
+      # stop-hold releases) while the model asks for 0.5-1.7 and Mo
+      # realises 0.75-0.87 in the launch band; the fork's stop-hold
+      # resumes reach only about half of Mo's speed 2-3 s after moving
+      # off (LAUNCH-DESIGN.md). Inside the launch window the command is
+      # floored at the model's own request, capped by a launch ceiling
+      # fitted to Mo's stopped-lead launch profile. The floor only ever
+      # raises the command, and the gate bypasses it while the lead is
+      # closing, genuinely braking (same aLeadK bypass as 3)/4)) or
+      # closer than 4 m, so it cannot act in any braking or approach
+      # situation. It runs BEFORE 3)/4) on purpose: both are monotone
+      # pull-downs, so while closing they keep the final say over a
+      # floored command (the gate's -0.3 m/s closing tolerance overlaps
+      # the gain's band), and the floor property (never below the
+      # unassisted chain) is preserved.
+      if launch_floor_active(self.launch_timer, v_ego, lead_one.status, lead_one.vRel,
+                             lead_one.aLeadK, lead_one.dRel):
+        self.output_a_target = apply_launch_floor(self.output_a_target, output_a_target_e2e, v_ego)
+
+      # 3) closing-speed gain from Mo's fitted following policy
       # (mo-driving-model/policy_fit.json: a ~ -0.173 * closing, closing =
       # -vRel). While closing on a lead, Mo does not accelerate; pull a
       # positive command down in proportion to the closing speed. Accel
@@ -234,18 +270,17 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       # candidate 1, apply_closing_gain): with no deadband, the gain was
       # knocking small positive commands across zero on every closing
       # dither, which produced the accel->coast->accel cycling.
-      lead_one = sm['radarState'].leadOne
       if lead_one.status and lead_one.aLeadK > -1.0 and self.output_a_target > 0.0:
         closing_speed = -lead_one.vRel
         if closing_speed > 0.0:
           self.output_a_target = apply_closing_gain(self.output_a_target, closing_speed)
 
-      # 3) close-band re-acceleration suppression. In the too-close band
+      # 4) close-band re-acceleration suppression. In the too-close band
       # (gap time 0.5..2.0 s, from the fit's gapErr -3..-1.5 s against Mo's
       # 3.49 s home gap) while still closing (> 0.3 m/s), the fork
       # re-accelerated in 17.1% of samples vs Mo's 9.6%. Cap the command
       # at +0.2 m/s^2 there (the statistics' own exceedance threshold).
-      # Same genuine-braking bypass as 2); a cap can only lower positive
+      # Same genuine-braking bypass as 3); a cap can only lower positive
       # commands, so braking is untouched.
       if lead_one.status and lead_one.aLeadK > -1.0:
         gap_time = lead_one.dRel / max(v_ego, 0.1)

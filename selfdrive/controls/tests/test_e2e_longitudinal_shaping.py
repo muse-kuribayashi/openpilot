@@ -2,11 +2,18 @@
 import unittest
 
 from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (CLOSING_GAIN_FLOOR,
+                                                                       LAUNCH_CEIL_BP,
+                                                                       LAUNCH_CEIL_VALS,
+                                                                       LAUNCH_MAX_V,
+                                                                       LAUNCH_WINDOW_S,
                                                                        SMALL_COMMAND_MAX,
                                                                        SURGE_GAP_ERROR_MAX,
                                                                        apply_closing_gain,
+                                                                       apply_launch_floor,
                                                                        blend_rescue_active,
-                                                                       gap_error)
+                                                                       gap_error,
+                                                                       launch_ceiling,
+                                                                       launch_floor_active)
 
 
 class TestClosingGainZeroStop(unittest.TestCase):
@@ -91,6 +98,75 @@ class TestBlendRescueGate(unittest.TestCase):
       for d_rel in (10.0, 30.0, 60.0, 66.0, 74.0, 92.0, 200.0):
         for v_ego in (5.0, 11.1, 20.0, 25.0):
           self.assertFalse(blend_rescue_active(True, v_rel, d_rel, v_ego))
+
+
+class TestLaunchCeiling(unittest.TestCase):
+  def test_breakpoints_exact(self):
+    for bp, val in zip(LAUNCH_CEIL_BP, LAUNCH_CEIL_VALS):
+      self.assertAlmostEqual(launch_ceiling(bp), val, places=12)
+
+  def test_joins_e2e_ceiling_at_window_exit(self):
+    # at LAUNCH_MAX_V the launch ceiling meets the e2e table value
+    # (interp(3.0, [0,10,...], [0.7,0.75,...]) = 0.715) so the window
+    # exit has no ceiling step
+    self.assertAlmostEqual(launch_ceiling(LAUNCH_MAX_V), 0.72, places=12)
+    self.assertAlmostEqual(launch_ceiling(10.0), LAUNCH_CEIL_VALS[-1], places=12)
+
+  def test_monotone_segments(self):
+    self.assertAlmostEqual(launch_ceiling(0.625), 0.825, places=12)
+    self.assertAlmostEqual(launch_ceiling(1.625), 0.825, places=12)
+    self.assertAlmostEqual(launch_ceiling(2.5), 0.76, places=12)
+
+
+class TestLaunchFloor(unittest.TestCase):
+  def test_raises_to_model_request(self):
+    # stack-like command 0.25, model asks 1.1 at v=0.5: floored to the
+    # launch ceiling at that speed (interp = 0.82)
+    self.assertAlmostEqual(apply_launch_floor(0.25, 1.1, 0.5), 0.82, places=12)
+
+  def test_never_exceeds_model_request(self):
+    # model asks less than the ceiling: the floor follows the model
+    self.assertAlmostEqual(apply_launch_floor(0.1, 0.45, 0.5), 0.45, places=12)
+
+  def test_never_lowers_command(self):
+    # command already above the model's request: untouched
+    self.assertAlmostEqual(apply_launch_floor(0.9, 0.45, 0.5), 0.9, places=12)
+    # braking commands are never raised above the model request either
+    self.assertAlmostEqual(apply_launch_floor(-0.8, -1.2, 0.5), -0.8, places=12)
+
+  def test_ceiling_caps_hard(self):
+    # even an extreme model request is capped by the launch ceiling
+    self.assertAlmostEqual(apply_launch_floor(0.0, 5.0, 0.0), 0.80, places=12)
+    self.assertAlmostEqual(apply_launch_floor(0.0, 5.0, 1.25), 0.85, places=12)
+
+
+class TestLaunchFloorActive(unittest.TestCase):
+  def test_window_required(self):
+    self.assertFalse(launch_floor_active(0.0, 1.0, False, 0.0, 0.0, 0.0))
+    self.assertTrue(launch_floor_active(LAUNCH_WINDOW_S, 1.0, False, 0.0, 0.0, 0.0))
+
+  def test_speed_bound(self):
+    self.assertTrue(launch_floor_active(2.0, LAUNCH_MAX_V - 0.01, False, 0.0, 0.0, 0.0))
+    self.assertFalse(launch_floor_active(2.0, LAUNCH_MAX_V, False, 0.0, 0.0, 0.0))
+    self.assertFalse(launch_floor_active(2.0, 10.0, False, 0.0, 0.0, 0.0))
+
+  def test_no_lead_always_active_in_window(self):
+    self.assertTrue(launch_floor_active(2.0, 0.5, False, -5.0, -3.0, 0.0))
+
+  def test_closing_bypass_boundary(self):
+    # v_rel == -0.3 exactly: closing bypass applies (not active)
+    self.assertFalse(launch_floor_active(2.0, 1.0, True, -0.3, 0.0, 10.0))
+    self.assertTrue(launch_floor_active(2.0, 1.0, True, -0.29, 0.0, 10.0))
+
+  def test_genuine_braking_bypass_boundary(self):
+    # a_lead_k == -1.0 exactly: same bypass as items 3)/4) (not active)
+    self.assertFalse(launch_floor_active(2.0, 1.0, True, 0.5, -1.0, 10.0))
+    self.assertTrue(launch_floor_active(2.0, 1.0, True, 0.5, -0.99, 10.0))
+
+  def test_close_lead_bypass_boundary(self):
+    # d_rel == 4.0 exactly: too close (not active)
+    self.assertFalse(launch_floor_active(2.0, 1.0, True, 0.5, 0.0, 4.0))
+    self.assertTrue(launch_floor_active(2.0, 1.0, True, 0.5, 0.0, 4.1))
 
 
 if __name__ == "__main__":
