@@ -477,3 +477,173 @@ class CongestionSyncShaping:
       dev_out = (1.0 if dev > 0.0 else -1.0) * (CONGESTION_DEADBAND_LEAK * CONGESTION_DEADBAND_W
                                                 + abs(dev) - CONGESTION_DEADBAND_W)
     return self._trend + dev_out
+
+
+# Brake-onset shaping, round 2 (2026-12-09, additional longitudinal
+# stream 2; design, round-1 failure analysis and measurements:
+# comma-four-data/drive-20261209-evening/BRAKE-ONSET.md sections 6-7).
+# Round 1 (a coast floor + proportional ramp triggered at the -0.30
+# crossing) passed every safety gate but failed its purpose: the
+# peak jerk of a gentle onset sits one phase earlier than the
+# trigger, in the single-frame step with which the command leaves
+# its positive plateau (route 54 event 1: +0.079 -> +0.011 in one
+# frame, jerk 1.37 m/s^2/s, while the zero crossing itself is
+# gentle), and on slow seep-in onsets the floor + ramp only delayed
+# the build-up (t90 1.7 -> 2.25 s). Round 2 therefore shapes the
+# step itself: a release line out = max(cmd, prev_out - J*dt) that
+# caps the command's downward jerk at ONSET_JERK_DOWN (0.60, Mo's
+# measured onset class ~0.52) from the first steep frame on.
+#
+# The release line is a hold, and a hold is only safe if it engages
+# on real onsets: in following, the raw command is a jittery pulse
+# signal whose downward edges are dither, not onsets (the fix-1
+# lesson), and every ungated variant measured here raised the
+# following-pool reversal rate (14.9 -> 15.6..20.2 /min) with
+# hundreds of touched frames. Engagement therefore requires ALL of:
+# a sustained positive plateau (cmd >= +0.03 for >= 0.4 s - event 1
+# sat at +0.065..+0.079 for seconds), a descent beginning inside
+# that plateau (a >= 0.045 single-frame drop, or the zero crossing
+# itself, remembered for 0.2 s), and the planner's own look-ahead
+# confirming a real onset: the minimum of the MPC accel trajectory
+# at/below ONSET_TRAJ_CONFIRM. On route 54 the trajectory minimum
+# at event 1's step frame is -0.813 while all 20 plateau+steep
+# points that do NOT develop into an onset sit at >= -0.302 - a
+# clean separation (with an n=1 caveat on the positive side, see
+# BRAKE-ONSET.md section 7). With the gate, the whole route's
+# footprint is 24 frames around the one genuine steep onset.
+#
+# While engaged the output never goes below the raw command (this
+# stage never deepens), and a descent gentler than the cap - a
+# seep-in onset - passes bit-identical by construction, so round
+# 1's double-delay cannot recur. Engagement ends by catch-up (the
+# output equals the command for ONSET_CATCHUP_TIME) or after
+# ONSET_MAX_ENGAGE_S. The genuine-braking family ends it too, but
+# through a blend, not round 1's instant release (which stepped
+# the output by 0.62 in one frame, jerk ~12): the held offset is
+# released at ONSET_RELEASE_JERK, so no single-frame step exists
+# anywhere, entries included - the same boundary-continuous
+# discipline as the congestion freeze. The blend triggers are the
+# family exemptions (lead genuinely braking aLeadK <= -1.0,
+# command <= -1.5, shouldStop) plus the shoulder aLeadK <= -0.4
+# (the congestion freeze's level): if the lead starts braking for
+# real while an onset is being shaped, the shaping gets out of the
+# way within a few frames instead of sitting on the build-up.
+ONSET_PLATEAU_LEVEL = 0.03       # [m/s^2] plateau: command at/above this
+ONSET_PLATEAU_TIME = 0.4         # [s] ... sustained this long arms an onset
+ONSET_STEEP_DROP = 0.045         # [m/s^2] single-frame drop that starts a descent
+ONSET_TRAJ_CONFIRM = -0.50       # [m/s^2] MPC trajectory min at/below this confirms
+ONSET_DESCENT_MEMORY = 0.2       # [s] a begun descent stays engageable this long
+ONSET_JERK_DOWN = 0.60           # [m/s^2/s] downward jerk cap while engaged
+ONSET_RELEASE_JERK = 2.0         # [m/s^2/s] exemption blend-out rate
+ONSET_CATCHUP_TIME = 0.3         # [s] output == command this long ends engagement
+ONSET_MAX_ENGAGE_S = 3.0         # [s] hard cap on one engagement
+ONSET_SHOULDER_A_LEAD_K = -0.4   # aLeadK at/below this blends out (freeze level)
+ONSET_GENUINE_A_LEAD_K = -1.0    # aLeadK at/below this blends out (as items 3)/4))
+ONSET_STRONG_COMMAND = -1.5      # [m/s^2] commands at/below this blend out
+
+
+class BrakeOnsetShaper:
+  """Stateful brake-onset shaping (round 2). The planner owns one
+  instance, steps it once per cycle with the post-congestion
+  command, and calls reset() whenever the planner state resets (or
+  e2e is inactive), so no state is ever carried across engagements.
+
+  update(cmd, dt, lead_status, a_lead_k, should_stop, traj_min):
+  traj_min is the minimum of the planner's current MPC accel
+  trajectory [m/s^2] - its own look-ahead, used only as the onset
+  confirmation. It defaults to +inf (no look-ahead available: the
+  stage can then never confirm an onset and stays inert, which is
+  also how the offline guard-window replay treats the classic-
+  recorded exp grids). Returns the shaped command, always >= cmd."""
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self._engaged = False
+    self._releasing = False
+    self._prev_out = None
+    self._prev_cmd = None
+    self._caught = 0.0
+    self._plateau_t = 0.0
+    self._engaged_t = 0.0
+    self._descent_t = float('inf')
+
+  @property
+  def engaged(self):
+    return self._engaged
+
+  @property
+  def releasing(self):
+    return self._releasing
+
+  def _release_frame(self, cmd, dt):
+    # Blend the held offset out at ONSET_RELEASE_JERK; the frame the
+    # line reaches the command, the stage disengages completely.
+    out = max(cmd, self._prev_out - ONSET_RELEASE_JERK * dt)
+    if out <= cmd:
+      self._releasing = False
+      self._engaged = False
+      out = cmd
+    self._prev_out = out
+    self._prev_cmd = cmd
+    self._plateau_t = dt if cmd >= ONSET_PLATEAU_LEVEL else 0.0
+    self._descent_t = float('inf')
+    return out
+
+  def update(self, cmd, dt, lead_status, a_lead_k, should_stop, traj_min=float('inf')):
+    cmd = float(cmd)
+    if self._prev_out is None:
+      self._prev_out = cmd
+      self._prev_cmd = cmd
+      self._plateau_t = dt if cmd >= ONSET_PLATEAU_LEVEL else 0.0
+      return cmd
+
+    hard_exempt = (lead_status and a_lead_k <= ONSET_GENUINE_A_LEAD_K) \
+      or cmd <= ONSET_STRONG_COMMAND or should_stop
+    if self._engaged and not self._releasing:
+      if hard_exempt or (lead_status and a_lead_k <= ONSET_SHOULDER_A_LEAD_K) \
+          or self._engaged_t > ONSET_MAX_ENGAGE_S:
+        self._releasing = True
+    if self._releasing:
+      return self._release_frame(cmd, dt)
+    if hard_exempt:
+      self._prev_out = cmd
+      self._prev_cmd = cmd
+      self._plateau_t = dt if cmd >= ONSET_PLATEAU_LEVEL else 0.0
+      self._descent_t = float('inf')
+      return cmd
+
+    if not self._engaged:
+      plateau_ok = self._plateau_t >= ONSET_PLATEAU_TIME - 1e-9
+      steep = plateau_ok and (self._prev_cmd - cmd) >= ONSET_STEEP_DROP \
+        and self._prev_cmd >= ONSET_PLATEAU_LEVEL
+      crossing = plateau_ok and self._prev_cmd > 0.0 and cmd <= 0.0
+      if steep or crossing:
+        self._descent_t = 0.0
+      else:
+        self._descent_t += dt
+      if self._descent_t <= ONSET_DESCENT_MEMORY and traj_min <= ONSET_TRAJ_CONFIRM:
+        self._engaged = True
+        self._caught = 0.0
+        self._engaged_t = 0.0
+        self._descent_t = float('inf')
+      else:
+        self._plateau_t = self._plateau_t + dt if cmd >= ONSET_PLATEAU_LEVEL else 0.0
+        self._prev_out = cmd
+        self._prev_cmd = cmd
+        return cmd
+
+    self._engaged_t += dt
+    out = max(cmd, self._prev_out - ONSET_JERK_DOWN * dt)
+    if out == cmd:
+      self._caught += dt
+      if self._caught >= ONSET_CATCHUP_TIME - 1e-9:
+        self._engaged = False
+        self._plateau_t = 0.0
+    else:
+      self._caught = 0.0
+    self._plateau_t = self._plateau_t + dt if cmd >= ONSET_PLATEAU_LEVEL else 0.0
+    self._prev_out = out
+    self._prev_cmd = cmd
+    return out

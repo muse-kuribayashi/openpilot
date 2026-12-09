@@ -16,6 +16,10 @@ from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (BUILDUP_T
                                                                        LAUNCH_CEIL_VALS,
                                                                        LAUNCH_MAX_V,
                                                                        LAUNCH_WINDOW_S,
+                                                                       ONSET_JERK_DOWN,
+                                                                       ONSET_PLATEAU_LEVEL,
+                                                                       ONSET_RELEASE_JERK,
+                                                                       ONSET_TRAJ_CONFIRM,
                                                                        SMALL_COMMAND_MAX,
                                                                        STOP_APPROACH_FLOOR_BP,
                                                                        STOP_APPROACH_FLOOR_VALS,
@@ -712,6 +716,161 @@ class TestCongestionFreeze(unittest.TestCase):
     s.reset()
     self.assertFalse(s.frozen)
     self.assertFalse(s.active)
+
+
+def feed_onset(shaper, cmds, traj_min=ONSET_TRAJ_CONFIRM - 0.3, **kw):
+  args = dict(lead_status=True, a_lead_k=0.0, should_stop=False)
+  args.update(kw)
+  return [shaper.update(c, DT, args['lead_status'], args['a_lead_k'],
+                        args['should_stop'], traj_min) for c in cmds]
+
+
+def onset_plateau(shaper, level=0.07, frames=20, **kw):
+  return feed_onset(shaper, [level] * frames, **kw)
+
+
+class TestBrakeOnsetGate(unittest.TestCase):
+  def test_step_ramped_at_cap(self):
+    s = BrakeOnsetShaper()
+    onset_plateau(s)
+    # event-1 geometry: one-frame step of 0.0685, then a 1.37-jerk descent
+    cmds = [0.07 - 0.0685 * k for k in range(1, 13)]
+    out = feed_onset(s, cmds)
+    self.assertTrue(s.engaged or out[-1] > cmds[-1])
+    self.assertAlmostEqual(out[0], 0.07 - ONSET_JERK_DOWN * DT, places=9)
+    for a, b in zip(out, out[1:]):
+      self.assertGreaterEqual(a - b, -1e-9)          # monotone descent
+      self.assertLessEqual(a - b, ONSET_JERK_DOWN * DT + 1e-9)
+    for o, c in zip(out, cmds):
+      self.assertGreaterEqual(o, c)                  # never deepens
+
+  def test_no_traj_confirm_no_engagement(self):
+    s = BrakeOnsetShaper()
+    onset_plateau(s, traj_min=0.0)
+    cmds = [0.07 - 0.0685 * k for k in range(1, 13)]
+    out = feed_onset(s, cmds, traj_min=0.0)
+    self.assertEqual(out, cmds)
+    self.assertFalse(s.engaged)
+
+  def test_no_plateau_no_engagement(self):
+    s = BrakeOnsetShaper()
+    feed_onset(s, [0.07] * 3)  # 0.15 s only: below the 0.4 s plateau
+    cmds = [0.07 - 0.0685 * k for k in range(1, 13)]
+    self.assertEqual(feed_onset(s, cmds), cmds)
+
+  def test_descent_memory_expires(self):
+    s = BrakeOnsetShaper()
+    onset_plateau(s, traj_min=0.0)          # plateau formed without confirmation
+    feed_onset(s, [0.0], traj_min=0.0)      # steep drop begins, still unconfirmed
+    feed_onset(s, [0.0] * 6, traj_min=0.0)   # 0.3 s pass: memory (0.2 s) lapses
+    out = feed_onset(s, [-0.1], traj_min=-0.9)  # late confirmation cannot engage
+    self.assertEqual(out, [-0.1])
+    self.assertFalse(s.engaged)
+
+  def test_seep_in_is_identity(self):
+    s = BrakeOnsetShaper()
+    onset_plateau(s)
+    # descent at jerk 0.4 < cap: the release line never binds
+    cmds = [0.07 - 0.02 * k for k in range(1, 30)]
+    self.assertEqual(feed_onset(s, cmds), cmds)
+
+  def test_crossing_engagement(self):
+    s = BrakeOnsetShaper()
+    onset_plateau(s)
+    out = feed_onset(s, [0.01, -0.01, -0.08, -0.15, -0.22])
+    self.assertTrue(s.engaged)
+    self.assertAlmostEqual(out[2], out[1] - ONSET_JERK_DOWN * DT, places=9)
+
+
+class TestBrakeOnsetRelease(unittest.TestCase):
+  def _engaged_shaper(self):
+    s = BrakeOnsetShaper()
+    onset_plateau(s)
+    feed_onset(s, [0.07 - 0.0685 * k for k in range(1, 5)])  # holding ~0.1 of offset
+    assert s.engaged
+    return s
+
+  def test_genuine_braking_blends_out_without_a_step(self):
+    s = self._engaged_shaper()
+    out = [s.update(-0.87, DT, True, -1.2, False, -0.9) for _ in range(12)]
+    steps = [abs(a - b) for a, b in zip([0.07 - 4 * ONSET_JERK_DOWN * DT] + out, out)]
+    self.assertLessEqual(max(steps), ONSET_RELEASE_JERK * DT + 1e-9)
+    self.assertEqual(out[-1], -0.87)   # fully released within a few frames
+    self.assertFalse(s.engaged)
+
+  def test_shoulder_blends_out(self):
+    s = self._engaged_shaper()
+    out = s.update(-0.30, DT, True, -0.5, False, -0.9)
+    self.assertGreater(out, -0.30)     # blended, not instant
+    out = [s.update(-0.30, DT, True, -0.5, False, -0.9) for _ in range(5)]
+    self.assertEqual(out[-1], -0.30)
+    self.assertFalse(s.engaged)
+
+  def test_should_stop_blends_out(self):
+    s = self._engaged_shaper()
+    out = [s.update(-0.4, DT, True, 0.0, True, -0.9) for _ in range(6)]
+    self.assertEqual(out[-1], -0.4)
+    self.assertFalse(s.engaged)
+
+  def test_strong_command_blends_out(self):
+    s = self._engaged_shaper()
+    out = [s.update(-1.6, DT, True, 0.0, False, -0.9) for _ in range(20)]
+    steps = [abs(a - b) for a, b in zip(out, out[1:])]
+    self.assertLessEqual(max(steps), ONSET_RELEASE_JERK * DT + 1e-9)
+    self.assertEqual(out[-1], -1.6)
+
+
+class TestBrakeOnsetLifecycle(unittest.TestCase):
+  def test_catchup_disengages_and_rearm_needs_plateau(self):
+    s = BrakeOnsetShaper()
+    onset_plateau(s)
+    feed_onset(s, [0.07 - 0.0685 * k for k in range(1, 13)])
+    feed_onset(s, [-0.75] * 30)  # settled: output catches up, stage disengages
+    self.assertFalse(s.engaged)
+    # a fresh steep drop with no new plateau cannot re-engage
+    cmds = [-0.75 + 0.8, -0.75 + 0.8 - 0.0685, -0.75 + 0.8 - 2 * 0.0685]
+    self.assertEqual(feed_onset(s, cmds), cmds)
+
+  def test_max_engage_releases(self):
+    s = BrakeOnsetShaper()
+    onset_plateau(s)
+    feed_onset(s, [0.0])  # crossing engagement
+    self.assertTrue(s.engaged)
+    # oscillate in the band so catch-up never completes: the 3 s cap
+    # must still end the engagement (via the blend)
+    cmds = [-0.20, -0.26] * 50
+    out = feed_onset(s, cmds)
+    self.assertFalse(s.engaged)
+    self.assertEqual(out[-1], cmds[-1])
+
+  def test_reset_clears_state(self):
+    s = BrakeOnsetShaper()
+    onset_plateau(s)
+    feed_onset(s, [0.0])
+    self.assertTrue(s.engaged)
+    s.reset()
+    self.assertFalse(s.engaged)
+    cmds = [0.07 - 0.0685 * k for k in range(1, 6)]
+    self.assertEqual(feed_onset(s, cmds), cmds)
+
+  def test_never_deepens_and_steps_bounded_random(self):
+    rng = np.random.default_rng(20261209)
+    s = BrakeOnsetShaper()
+    prev = None
+    cmd = 0.05
+    for _ in range(4000):
+      cmd = float(np.clip(cmd + rng.normal(0.0, 0.05), -1.8, 0.6))
+      traj = float(rng.choice([0.0, -0.9]))
+      alk = float(rng.normal(0.0, 0.4))
+      holding = s.engaged or s.releasing
+      out = s.update(cmd, DT, True, alk, False, traj)
+      self.assertGreaterEqual(out, cmd - 1e-12)
+      # while the stage is holding (engaged or blending out), its
+      # downward steps are bounded by the release rate; in plain
+      # passthrough the output follows the input's own steps
+      if prev is not None and holding and out < prev:
+        self.assertLessEqual(prev - out, ONSET_RELEASE_JERK * DT + 1e-9)
+      prev = out
 
 
 if __name__ == "__main__":
