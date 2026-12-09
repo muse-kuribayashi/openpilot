@@ -82,6 +82,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.free_accel_buildup = FreeAccelBuildup()  # e2e free-accel build-up lag (N-BOX only, see update())
     self.congestion_shaping = CongestionSyncShaping()  # local mod (2026-12-09): e2e congestion-sync state, N-BOX only use
     self.rescue_gate = BlendRescueGate()  # local mod (2026-12-09): e2e blend-rescue gate state, N-BOX only use
+    self.congestion_shaping_shadow = CongestionSyncShaping()  # local mod (2026-12-09): shadow of stage 5 for the free-accel track (G1-BUILD.md section 11)
+    self.brake_onset_shaper_shadow = BrakeOnsetShaper()  # local mod (2026-12-09): shadow of stage 6 for the free-accel track (G1-BUILD.md section 11)
+    self.stop_approach_shaper_shadow = StopApproachShaper()  # local mod (2026-12-09): shadow of stage 7 for the free-accel track (G1-BUILD.md section 11)
     self.brake_onset_shaper = BrakeOnsetShaper()  # local mod (2026-12-09): e2e brake-onset state, N-BOX only use
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
@@ -107,6 +110,115 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     else:
       throttle_prob = 1.0
     return x, v, a, j, throttle_prob
+
+  def _shape_e2e_stages_1_to_6(self, a_target, model_a_target, lead_one, v_ego, congestion_shaping, brake_onset_shaper, traj_min):
+    # Stages 1)-6) of the e2e shaping block, factored out so the
+    # free-accel shadow chain (see update()) can step an identical
+    # copy. Everything except the two stateful stage objects is an
+    # input, so the real and shadow chains differ only in the command
+    # they are fed and in their own stage state.
+    # 1) candidate A accel ceiling: lowers positive commands only.
+    a_target = min(a_target, get_max_accel_e2e(v_ego))
+
+    # 2) launch assist. From a commanded stop the blend inherits the
+    # MPC's obstacle ramp (measured command 0.10 -> 0.71 over ~4 s at
+    # stop-hold releases) while the model asks for 0.5-1.7 and Mo
+    # realises 0.75-0.87 in the launch band; the fork's stop-hold
+    # resumes reach only about half of Mo's speed 2-3 s after moving
+    # off (LAUNCH-DESIGN.md). Inside the launch window the command is
+    # floored at the model's own request, capped by a launch ceiling
+    # fitted to Mo's stopped-lead launch profile. The floor only ever
+    # raises the command, and the gate bypasses it while the lead is
+    # closing, genuinely braking (same aLeadK bypass as 3)/4)) or
+    # closer than 4 m, so it cannot act in any braking or approach
+    # situation. It runs BEFORE 3)/4) on purpose: both are monotone
+    # pull-downs, so while closing they keep the final say over a
+    # floored command (the gate's -0.3 m/s closing tolerance overlaps
+    # the gain's band), and the floor property (never below the
+    # unassisted chain) is preserved.
+    if launch_floor_active(self.launch_timer, v_ego, lead_one.status, lead_one.vRel,
+                           lead_one.aLeadK, lead_one.dRel):
+      a_target = apply_launch_floor(a_target, model_a_target, v_ego)
+
+    # 3) closing-speed gain from Mo's fitted following policy
+    # (mo-driving-model/policy_fit.json: a ~ -0.173 * closing, closing =
+    # -vRel). While closing on a lead, Mo does not accelerate; pull a
+    # positive command down in proportion to the closing speed. Accel
+    # side only (commands <= 0 are untouched) and fully bypassed while
+    # the lead is genuinely braking (aLeadK <= -1.0), so genuine lead
+    # braking stays bit-identical. The result is floored at -0.5 m/s^2,
+    # gentle-decel territory close to Mo's realised accel while closing
+    # (median -0.16..-0.27 m/s^2) - except that small commands
+    # (<= 0.2 m/s^2) now zero-stop at 0.0 instead (G1 diagnosis
+    # candidate 1, apply_closing_gain): with no deadband, the gain was
+    # knocking small positive commands across zero on every closing
+    # dither, which produced the accel->coast->accel cycling.
+    if lead_one.status and lead_one.aLeadK > -1.0 and a_target > 0.0:
+      closing_speed = -lead_one.vRel
+      if closing_speed > 0.0:
+        a_target = apply_closing_gain(a_target, closing_speed)
+
+    # 4) close-band re-acceleration suppression. In the too-close band
+    # (gap time 0.5..2.0 s, from the fit's gapErr -3..-1.5 s against Mo's
+    # 3.49 s home gap) while still closing (> 0.3 m/s), the fork
+    # re-accelerated in 17.1% of samples vs Mo's 9.6%. Cap the command
+    # at +0.2 m/s^2 there (the statistics' own exceedance threshold).
+    # Same genuine-braking bypass as 3); a cap can only lower positive
+    # commands, so braking is untouched.
+    if lead_one.status and lead_one.aLeadK > -1.0:
+      gap_time = lead_one.dRel / max(v_ego, 0.1)
+      if 0.5 <= gap_time <= 2.0 and -lead_one.vRel > 0.3:
+        a_target = min(a_target, 0.2)
+
+    # 5) congestion sync shaping (CONGESTION-DESIGN.md): in the
+    # low-speed following regime the fork answered the lead's
+    # mid-band wobble at about twice Mo's measured gain; this
+    # stateful corridor around a slow trend of the command damps
+    # small deviations to 1/4 while real command steps pass with
+    # only a 0.1125 m/s^2 transient offset. The regime gate
+    # (v_ego <= 8.0 m/s) is speed-separated from the surge pool.
+    # The braking freeze (aLeadK < -0.4 latches a passthrough with
+    # the trend tracking the command, release above -0.3 after a
+    # 0.3 s dwell) keeps genuine-braking build-ups, cores and
+    # recoveries bit-identical - the first implementation's
+    # aLeadK <= -1.0-only exemption failed the G2 guard window on
+    # exactly those shoulders (CONGESTION-DESIGN.md section 9).
+    # While shouldStop stands, the stop logic owns the regime and
+    # the shaping stays frozen out. It runs before 7) on purpose:
+    # the terminal profile keeps the final say in the committed-
+    # stop regime, whose gate overlaps this one's.
+    a_target = congestion_shaping.update(a_target, self.dt,
+                                                          lead_one.status, v_ego, lead_one.dRel,
+                                                          lead_one.aLeadK, self.output_should_stop)
+
+    # 6) brake-onset shaping, round 2 (BRAKE-ONSET.md sections
+    # 6-7): a gentle onset's peak jerk sits in the single-frame
+    # step with which the command leaves its positive plateau
+    # (route 54 event 1: jerk 1.37), one phase before round 1's
+    # -0.30 trigger could see it, so this stage caps the downward
+    # jerk of the step itself at 0.60 m/s^2/s with a release line
+    # out = max(cmd, prev_out - J*dt). Engagement is triple-gated
+    # (sustained positive plateau + a descent beginning + this
+    # cycle's MPC trajectory minimum confirming a real onset),
+    # because in following the raw command's downward edges are
+    # dither, not onsets - every ungated variant raised the
+    # following-pool reversal rate. A descent gentler than the cap
+    # (a seep-in onset) passes bit-identical, so round 1's t90
+    # double-delay cannot recur; the stage never deepens the
+    # command; the genuine-braking family (aLeadK <= -0.4 shoulder
+    # included) blends the held offset out at 2.0 m/s^2/s instead
+    # of round 1's single-frame release. The trajectory minimum
+    # is read from this cycle's MPC solution (a_desired_trajectory
+    # was set above, before this block). ORDERING CONTRACT: this
+    # stage runs BEFORE 7) - in the small overlap the terminal
+    # profile takes precedence.
+    a_target = brake_onset_shaper.update(a_target, self.dt,
+                                                          lead_one.status, lead_one.aLeadK,
+                                                          self.output_should_stop,
+                                                          traj_min)
+
+    return a_target
+
 
   def update(self, sm):
     LongitudinalPlannerSP.update(self, sm)
@@ -230,6 +342,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.stop_approach_shaper.reset()  # local mod (2026-12-09): no stage-5 state while e2e is inactive
       self.congestion_shaping.reset()  # local mod (2026-12-09): no congestion-sync state while e2e is inactive
       self.brake_onset_shaper.reset()  # local mod (2026-12-09): no brake-onset state while e2e is inactive
+      self.congestion_shaping_shadow.reset()
+      self.brake_onset_shaper_shadow.reset()
+      self.stop_approach_shaper_shadow.reset()
 
     for idx in range(2):
       accel_clip[idx] = np.clip(accel_clip[idx], self.prev_accel_clip[idx] - 0.05, self.prev_accel_clip[idx] + 0.05)
@@ -246,6 +361,9 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.stop_approach_shaper.reset()  # local mod (2026-12-09): stage-5 state never survives a reset
       self.congestion_shaping.reset()  # local mod (2026-12-09): congestion-sync state never survives a reset
       self.brake_onset_shaper.reset()  # local mod (2026-12-09): brake-onset state never survives a reset
+      self.congestion_shaping_shadow.reset()
+      self.brake_onset_shaper_shadow.reset()
+      self.stop_approach_shaper_shadow.reset()
       self.free_accel_buildup.track(self.output_a_target)
 
     # local mod (2026-12-09): Mo-feel shaping of the e2e blend, N-BOX only.
@@ -260,107 +378,20 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
         self.launch_timer = LAUNCH_WINDOW_S
       elif self.launch_timer > 0.0:
         self.launch_timer = max(0.0, self.launch_timer - self.dt)
-      # 1) candidate A accel ceiling: lowers positive commands only.
-      self.output_a_target = min(self.output_a_target, get_max_accel_e2e(v_ego))
+      traj_min = float(np.min(self.a_desired_trajectory))
+      self.output_a_target = self._shape_e2e_stages_1_to_6(self.output_a_target, output_a_target_e2e,
+                                                           lead_one, v_ego, self.congestion_shaping,
+                                                           self.brake_onset_shaper, traj_min)
+      cmd_after_6 = self.output_a_target
 
-      lead_one = sm['radarState'].leadOne
-
-      # 2) launch assist. From a commanded stop the blend inherits the
-      # MPC's obstacle ramp (measured command 0.10 -> 0.71 over ~4 s at
-      # stop-hold releases) while the model asks for 0.5-1.7 and Mo
-      # realises 0.75-0.87 in the launch band; the fork's stop-hold
-      # resumes reach only about half of Mo's speed 2-3 s after moving
-      # off (LAUNCH-DESIGN.md). Inside the launch window the command is
-      # floored at the model's own request, capped by a launch ceiling
-      # fitted to Mo's stopped-lead launch profile. The floor only ever
-      # raises the command, and the gate bypasses it while the lead is
-      # closing, genuinely braking (same aLeadK bypass as 3)/4)) or
-      # closer than 4 m, so it cannot act in any braking or approach
-      # situation. It runs BEFORE 3)/4) on purpose: both are monotone
-      # pull-downs, so while closing they keep the final say over a
-      # floored command (the gate's -0.3 m/s closing tolerance overlaps
-      # the gain's band), and the floor property (never below the
-      # unassisted chain) is preserved.
-      if launch_floor_active(self.launch_timer, v_ego, lead_one.status, lead_one.vRel,
-                             lead_one.aLeadK, lead_one.dRel):
-        self.output_a_target = apply_launch_floor(self.output_a_target, output_a_target_e2e, v_ego)
-
-      # 3) closing-speed gain from Mo's fitted following policy
-      # (mo-driving-model/policy_fit.json: a ~ -0.173 * closing, closing =
-      # -vRel). While closing on a lead, Mo does not accelerate; pull a
-      # positive command down in proportion to the closing speed. Accel
-      # side only (commands <= 0 are untouched) and fully bypassed while
-      # the lead is genuinely braking (aLeadK <= -1.0), so genuine lead
-      # braking stays bit-identical. The result is floored at -0.5 m/s^2,
-      # gentle-decel territory close to Mo's realised accel while closing
-      # (median -0.16..-0.27 m/s^2) - except that small commands
-      # (<= 0.2 m/s^2) now zero-stop at 0.0 instead (G1 diagnosis
-      # candidate 1, apply_closing_gain): with no deadband, the gain was
-      # knocking small positive commands across zero on every closing
-      # dither, which produced the accel->coast->accel cycling.
-      if lead_one.status and lead_one.aLeadK > -1.0 and self.output_a_target > 0.0:
-        closing_speed = -lead_one.vRel
-        if closing_speed > 0.0:
-          self.output_a_target = apply_closing_gain(self.output_a_target, closing_speed)
-
-      # 4) close-band re-acceleration suppression. In the too-close band
-      # (gap time 0.5..2.0 s, from the fit's gapErr -3..-1.5 s against Mo's
-      # 3.49 s home gap) while still closing (> 0.3 m/s), the fork
-      # re-accelerated in 17.1% of samples vs Mo's 9.6%. Cap the command
-      # at +0.2 m/s^2 there (the statistics' own exceedance threshold).
-      # Same genuine-braking bypass as 3); a cap can only lower positive
-      # commands, so braking is untouched.
-      if lead_one.status and lead_one.aLeadK > -1.0:
-        gap_time = lead_one.dRel / max(v_ego, 0.1)
-        if 0.5 <= gap_time <= 2.0 and -lead_one.vRel > 0.3:
-          self.output_a_target = min(self.output_a_target, 0.2)
-
-      # 5) congestion sync shaping (CONGESTION-DESIGN.md): in the
-      # low-speed following regime the fork answered the lead's
-      # mid-band wobble at about twice Mo's measured gain; this
-      # stateful corridor around a slow trend of the command damps
-      # small deviations to 1/4 while real command steps pass with
-      # only a 0.1125 m/s^2 transient offset. The regime gate
-      # (v_ego <= 8.0 m/s) is speed-separated from the surge pool.
-      # The braking freeze (aLeadK < -0.4 latches a passthrough with
-      # the trend tracking the command, release above -0.3 after a
-      # 0.3 s dwell) keeps genuine-braking build-ups, cores and
-      # recoveries bit-identical - the first implementation's
-      # aLeadK <= -1.0-only exemption failed the G2 guard window on
-      # exactly those shoulders (CONGESTION-DESIGN.md section 9).
-      # While shouldStop stands, the stop logic owns the regime and
-      # the shaping stays frozen out. It runs before 7) on purpose:
-      # the terminal profile keeps the final say in the committed-
-      # stop regime, whose gate overlaps this one's.
-      self.output_a_target = self.congestion_shaping.update(self.output_a_target, self.dt,
-                                                            lead_one.status, v_ego, lead_one.dRel,
-                                                            lead_one.aLeadK, self.output_should_stop)
-
-      # 6) brake-onset shaping, round 2 (BRAKE-ONSET.md sections
-      # 6-7): a gentle onset's peak jerk sits in the single-frame
-      # step with which the command leaves its positive plateau
-      # (route 54 event 1: jerk 1.37), one phase before round 1's
-      # -0.30 trigger could see it, so this stage caps the downward
-      # jerk of the step itself at 0.60 m/s^2/s with a release line
-      # out = max(cmd, prev_out - J*dt). Engagement is triple-gated
-      # (sustained positive plateau + a descent beginning + this
-      # cycle's MPC trajectory minimum confirming a real onset),
-      # because in following the raw command's downward edges are
-      # dither, not onsets - every ungated variant raised the
-      # following-pool reversal rate. A descent gentler than the cap
-      # (a seep-in onset) passes bit-identical, so round 1's t90
-      # double-delay cannot recur; the stage never deepens the
-      # command; the genuine-braking family (aLeadK <= -0.4 shoulder
-      # included) blends the held offset out at 2.0 m/s^2/s instead
-      # of round 1's single-frame release. The trajectory minimum
-      # is read from this cycle's MPC solution (a_desired_trajectory
-      # was set above, before this block). ORDERING CONTRACT: this
-      # stage runs BEFORE 7) - in the small overlap the terminal
-      # profile takes precedence.
-      self.output_a_target = self.brake_onset_shaper.update(self.output_a_target, self.dt,
-                                                            lead_one.status, lead_one.aLeadK,
-                                                            self.output_should_stop,
-                                                            float(np.min(self.a_desired_trajectory)))
+      # Shadow chain for the stage-8 track (G1-BUILD.md section 11):
+      # identical stages 1)-6) driven by the no-rescue blend, stepped
+      # in lockstep so the build-up's tracked state is blend-invariant.
+      shadow_after_6 = self._shape_e2e_stages_1_to_6(np.clip(min(output_a_target_e2e, output_a_target_mpc),
+                                                             accel_clip[0], accel_clip[1]),
+                                                     output_a_target_e2e, lead_one, v_ego,
+                                                     self.congestion_shaping_shadow,
+                                                     self.brake_onset_shaper_shadow, traj_min)
 
       # 7) stop-approach shaping toward Mo's terminal profile
       # (STOP-APPROACH.md): in the committed-stop regime (lead stopped,
@@ -377,6 +408,16 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
                                                               lead_one.status, lead_one.vRel,
                                                               lead_one.dRel, lead_one.aLeadK, self.fcw)
 
+      # Shadow stage 7: on lead frames it consumes the shadow chain's
+      # stage-6 output; on no-lead frames the real stage-6 output, so
+      # its braking lockout evolves exactly like the real one's. (On
+      # no-lead frames the real and shadow stage 1)-4) inputs coincide
+      # and stage 5) passes through, but stage 6) may shape a no-lead
+      # onset, so the real input is the faithful one there.)
+      shadow_a_target = self.stop_approach_shaper_shadow.update(shadow_after_6 if lead_one.status else cmd_after_6,
+                                                                v_ego, lead_one.status, lead_one.vRel,
+                                                                lead_one.dRel, lead_one.aLeadK, self.fcw)
+
       # 8) free-accel build-up (型2): with no lead and a real set-speed
       # deficit, fit the command's rise to Mo's measured build-up
       # profile (one-pole lag, tau by speed - see FreeAccelBuildup in
@@ -384,14 +425,23 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       # untouched - this shapes the approach to the level, never the
       # level. Its gate (no lead, positive command) and 7)'s gate
       # (stopped lead, negative command) are mutually exclusive on
-      # every frame, so running last cannot interact with 7): while
-      # the gate is closed the state tracks the final command, so
-      # engagement never starts from a stale value. Downward moves and
-      # any lead/reset pass instantly.
+      # every frame, so running last cannot interact with 7).
+      # Downward moves and any lead/reset pass instantly. While the
+      # gate is closed with a lead present, the state tracks the
+      # shadow chain's output instead of the final command
+      # (G1-BUILD.md section 11): the blend rescue legitimately
+      # changes lead-present commands, and tracking those would make
+      # the rise after the lead disappears depend on whether the
+      # rescue had fired. The shadow is driven by the no-rescue
+      # blend, so the tracked state - and therefore every no-lead
+      # rise - is identical with and without the rescue; in the
+      # subset configuration the shadow chain IS the real chain.
       if (not lead_one.status and self.output_a_target > 0.0 and v_ego >= 2.0
           and not self.output_should_stop
           and v_cruise - v_ego >= 0.5):
         self.output_a_target = self.free_accel_buildup.update(self.output_a_target, v_ego, self.dt)
+      elif lead_one.status:
+        self.free_accel_buildup.track(shadow_a_target)
       else:
         self.free_accel_buildup.track(self.output_a_target)
 

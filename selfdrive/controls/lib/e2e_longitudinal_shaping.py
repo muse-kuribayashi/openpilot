@@ -428,8 +428,12 @@ def buildup_tau(v_ego):
 class FreeAccelBuildup:
   """One-pole build-up lag for positive no-lead commands (型2).
   Rising commands approach through the lag; any downward move passes
-  instantly. While the gate is closed the state tracks the command, so
-  engagement never starts from a stale value."""
+  instantly. While the gate is closed the state tracks a command every
+  cycle, so engagement never starts from a stale value; with a lead
+  present the planner tracks the no-rescue shadow chain's output
+  instead of the final command, which keeps the tracked state - and
+  so the rise after the lead disappears - independent of the blend
+  rescue (G1-BUILD.md section 11)."""
   def __init__(self):
     self.x = 0.0
 
