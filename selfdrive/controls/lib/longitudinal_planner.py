@@ -17,6 +17,7 @@ from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
+from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import apply_closing_gain, blend_rescue_active
 
 A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -184,7 +185,21 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
     if self.is_e2e(sm):
-      output_a_target = min(output_a_target_e2e, output_a_target_mpc)
+      # local mod (2026-12-09): blend rescue with no lead, N-BOX only
+      # (G1 diagnosis candidate 2, narrowed to the no-lead case - see
+      # e2e_longitudinal_shaping.py). The model plans lead following
+      # only and never recovers to the set speed, so with no lead the
+      # MPC command is adopted instead of the min() blend. The gate is
+      # stateless and can never fire while a lead is present (the
+      # surge pool included); the standard clip and the e2e ceiling
+      # below still apply to the rescued command, and the classic
+      # path never enters here.
+      lead_one = sm['radarState'].leadOne
+      if (self.CP.carFingerprint == "HONDA_NBOX_2G" and not reset_state and
+          blend_rescue_active(lead_one.status, lead_one.vRel, lead_one.dRel, v_ego)):
+        output_a_target = output_a_target_mpc
+      else:
+        output_a_target = min(output_a_target_e2e, output_a_target_mpc)
       self.output_should_stop = output_should_stop_e2e or output_should_stop_mpc
       if output_a_target < output_a_target_mpc:
         self.mpc.source = LongitudinalPlanSource.e2e
@@ -214,12 +229,16 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       # the lead is genuinely braking (aLeadK <= -1.0), so genuine lead
       # braking stays bit-identical. The result is floored at -0.5 m/s^2,
       # gentle-decel territory close to Mo's realised accel while closing
-      # (median -0.16..-0.27 m/s^2).
+      # (median -0.16..-0.27 m/s^2) - except that small commands
+      # (<= 0.2 m/s^2) now zero-stop at 0.0 instead (G1 diagnosis
+      # candidate 1, apply_closing_gain): with no deadband, the gain was
+      # knocking small positive commands across zero on every closing
+      # dither, which produced the accel->coast->accel cycling.
       lead_one = sm['radarState'].leadOne
       if lead_one.status and lead_one.aLeadK > -1.0 and self.output_a_target > 0.0:
         closing_speed = -lead_one.vRel
         if closing_speed > 0.0:
-          self.output_a_target = max(self.output_a_target - 0.173 * closing_speed, -0.5)
+          self.output_a_target = apply_closing_gain(self.output_a_target, closing_speed)
 
       # 3) close-band re-acceleration suppression. In the too-close band
       # (gap time 0.5..2.0 s, from the fit's gapErr -3..-1.5 s against Mo's
