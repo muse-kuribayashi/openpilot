@@ -17,6 +17,8 @@ from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
+from openpilot.selfdrive.controls.lib.e2e_lateral_shaping import e2e_lateral_update, initial_state as e2e_lat_initial_state, \
+  path_deviation_and_guard as e2e_lat_deviation_and_guard
 from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
@@ -50,6 +52,8 @@ class Controls(ControlsExt):
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
+    self.e2e_lat_state = e2e_lat_initial_state()  # e2e lateral shaping state, N-BOX only
+    self.e2e_lat_frame = 0
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
@@ -73,6 +77,26 @@ class Controls(ControlsExt):
     if self.sm.updated["livePose"]:
       device_pose = Pose.from_live_pose(self.sm['livePose'])
       self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_pose)
+
+  def update_e2e_lateral(self, model_v2, CS, lat_active, standstill):
+    # local mod (2026-12-09): gate for the e2e lateral shaping, mirroring
+    # LongitudinalPlanner.is_e2e: with Dynamic Experimental Control (DEC)
+    # off, the gate is selfdriveState.experimentalMode itself. DEC's
+    # blended/acc state is owned by the longitudinal planner and is not
+    # visible here, so while DEC is enabled the lateral shaping stays off
+    # entirely (safe direction; the longitudinal e2e is unaffected).
+    self.e2e_lat_frame += 1
+    if self.e2e_lat_frame % 100 == 1:
+      self._e2e_lat_dec_enabled = self.params.get_bool("DynamicExperimentalControl")
+    gate = self.sm['selfdriveState'].experimentalMode and not getattr(self, '_e2e_lat_dec_enabled', False)
+    if not gate:
+      self.e2e_lat_state = e2e_lat_initial_state()
+      return self.desired_curvature
+    dev, guard_ok = e2e_lat_deviation_and_guard(model_v2, lat_active, standstill, CS.vEgo)
+    frozen = CS.steeringPressed or model_v2.meta.laneChangeState != LaneChangeState.off
+    self.e2e_lat_state, shaped = e2e_lateral_update(self.e2e_lat_state, self.desired_curvature,
+                                                    dev, guard_ok, frozen, DT_CTRL)
+    return shaped if lat_active else self.desired_curvature
 
   def state_control(self):
     CS = self.sm['carState']
@@ -140,6 +164,12 @@ class Controls(ControlsExt):
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
+    # local mod (2026-12-09): N-BOX only - e2e lateral shaping, active only
+    # while Experimental Mode is on (see lib/e2e_lateral_shaping.py). The
+    # classic path (Experimental Mode OFF) never enters here and keeps the
+    # 1.75-era behaviour exactly.
+    if self.CP.carFingerprint == "HONDA_NBOX_2G":
+      self.desired_curvature = self.update_e2e_lateral(model_v2, CS, CC.latActive, standstill)
     lat_delay = self.sm["liveDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
     actuators.curvature = self.desired_curvature
