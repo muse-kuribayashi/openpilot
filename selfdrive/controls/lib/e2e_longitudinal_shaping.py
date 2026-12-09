@@ -168,6 +168,13 @@ class BlendRescueGate:
     self._cooldown_t = 0.0      # remaining re-entry block [s]
     self._absent_t = 0.0        # current lead-absence length [s]
 
+  @property
+  def active(self):
+    """Whether the lead-present branch is currently latched on. The
+    no-lead branch has no latch (it rescues at once), so it is not
+    reflected here - see blend_rescue_active()."""
+    return self._active
+
   def update(self, lead_status, v_rel, d_rel, v_ego, a_lead_k, dt):
     """Advance one planner cycle. Returns True when the MPC command
     should be adopted. d_rel / v_ego are accepted for call-site
@@ -224,6 +231,23 @@ class BlendRescueGate:
       self._exit_t = 0.0
       return True
     return False
+
+
+def blend_rescue_active(gate, lead_status):
+  """Whether the blend rescue is in effect for the current lead
+  state, given the planner's BlendRescueGate (the state lives in the
+  gate, which the planner steps every e2e cycle and resets when the
+  gate closes). With no lead the rescue applies at once, exactly like
+  gate.update() returning True; with a lead present it applies
+  exactly while the gate's state machine is latched on. This is the
+  read-only counterpart of update(): it never advances the state
+  machine. (The stateless pre-gate helper of the same name, from the
+  no-lead-only build, was retired when the gate landed; the planner's
+  import of this name was left dangling and broke the b3c02a13b tree
+  at import time - incident of 2026-12-10, G1-BUILD.md.)"""
+  if not lead_status:
+    return True
+  return gate.active
 
 # Launch assist (2026-12-09, additional longitudinal stream 3).
 # From a commanded stop, the e2e launch inherits two measured lags

@@ -37,6 +37,7 @@ from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (LEAD_RESC
                                                                        apply_launch_floor,
                                                                        buildup_tau,
                                                                        gap_error,
+                                                                       blend_rescue_active,
                                                                        launch_ceiling,
                                                                        launch_floor_active,
                                                                        stop_approach_floor)
@@ -158,6 +159,42 @@ class TestBlendRescueGateNoLead(unittest.TestCase):
     self.assertTrue(g.update(False, 0.0, 0.0, 20.0, 0.0, DT))
     self.assertTrue(g.update(False, -3.0, 10.0, 5.0, -2.0, DT))
     self.assertTrue(g.update(False, 2.0, 100.0, 30.0, 0.0, DT))
+
+
+class TestBlendRescueActiveHelper(unittest.TestCase):
+  """blend_rescue_active(): the read-only report of whether the
+  rescue is in effect. Regression tests for the b3c02a13b incident
+  (the planner imported this name after the stateless original was
+  retired by the gate refactor, and the tree reached the car
+  unimportable)."""
+
+  def test_no_lead_is_active_regardless_of_gate_state(self):
+    g = BlendRescueGate()
+    self.assertTrue(blend_rescue_active(g, False))
+    # Even mid-cooldown after a safety exit, no lead rescues at once.
+    for _ in range(int(RESCUE_ENTER_TIME / DT) + 1):
+      g.update(True, 1.0, 40.0, 20.0, 0.0, DT)
+    g.update(True, 0.0, 40.0, 20.0, -2.0, DT)  # safety exit -> cooldown
+    self.assertTrue(blend_rescue_active(g, False))
+
+  def test_lead_present_follows_the_latch(self):
+    g = BlendRescueGate()
+    self.assertFalse(blend_rescue_active(g, True))
+    # Sustained departing evidence latches the gate on.
+    for _ in range(int(RESCUE_ENTER_TIME / DT) + 1):
+      g.update(True, 1.0, 40.0, 20.0, 0.0, DT)
+    self.assertTrue(g.active)
+    self.assertTrue(blend_rescue_active(g, True))
+    # A genuine-braking frame exits at once, and the helper follows.
+    g.update(True, 0.0, 40.0, 20.0, -2.0, DT)
+    self.assertFalse(blend_rescue_active(g, True))
+
+  def test_helper_never_advances_the_state_machine(self):
+    g = BlendRescueGate()
+    for _ in range(100):
+      self.assertFalse(blend_rescue_active(g, True))
+    # Entry evidence must still start from zero afterwards.
+    self.assertFalse(g.update(True, 1.0, 40.0, 20.0, 0.0, DT))
 
 
 class TestBlendRescueGateEntry(unittest.TestCase):
