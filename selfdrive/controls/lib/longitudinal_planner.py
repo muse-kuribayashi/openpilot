@@ -18,7 +18,7 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (LAUNCH_ARM_MAX_V, LAUNCH_WINDOW_S,
-  CongestionSyncShaping, FreeAccelBuildup, StopApproachShaper, apply_closing_gain, apply_launch_floor, blend_rescue_active, launch_floor_active)
+  BrakeOnsetShaper, CongestionSyncShaping, FreeAccelBuildup, StopApproachShaper, apply_closing_gain, apply_launch_floor, blend_rescue_active, launch_floor_active)
 
 A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -80,6 +80,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.stop_approach_shaper = StopApproachShaper()  # local mod (2026-12-09): e2e stage-5 state, N-BOX only use
     self.free_accel_buildup = FreeAccelBuildup()  # e2e free-accel build-up lag (N-BOX only, see update())
     self.congestion_shaping = CongestionSyncShaping()  # local mod (2026-12-09): e2e congestion-sync state, N-BOX only use
+    self.brake_onset_shaper = BrakeOnsetShaper()  # local mod (2026-12-09): e2e brake-onset state, N-BOX only use
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -213,6 +214,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.output_should_stop = output_should_stop_mpc
       self.stop_approach_shaper.reset()  # local mod (2026-12-09): no stage-5 state while e2e is inactive
       self.congestion_shaping.reset()  # local mod (2026-12-09): no congestion-sync state while e2e is inactive
+      self.brake_onset_shaper.reset()  # local mod (2026-12-09): no brake-onset state while e2e is inactive
 
     for idx in range(2):
       accel_clip[idx] = np.clip(accel_clip[idx], self.prev_accel_clip[idx] - 0.05, self.prev_accel_clip[idx] + 0.05)
@@ -221,13 +223,14 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     # local mod (2026-12-09): the launch assist window (item 2 below) is
     # cleared whenever the planner resets, so a stale window can never
-    # survive a disengagement. The free-accel build-up state (item 7
+    # survive a disengagement. The free-accel build-up state (item 8
     # below) tracks the current output for the same reason. Both are
     # output-neutral outside the e2e block.
     if reset_state and self.CP.carFingerprint == "HONDA_NBOX_2G":
       self.launch_timer = 0.0
       self.stop_approach_shaper.reset()  # local mod (2026-12-09): stage-5 state never survives a reset
       self.congestion_shaping.reset()  # local mod (2026-12-09): congestion-sync state never survives a reset
+      self.brake_onset_shaper.reset()  # local mod (2026-12-09): brake-onset state never survives a reset
       self.free_accel_buildup.track(self.output_a_target)
 
     # local mod (2026-12-09): Mo-feel shaping of the e2e blend, N-BOX only.
@@ -311,14 +314,40 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       # aLeadK <= -1.0-only exemption failed the G2 guard window on
       # exactly those shoulders (CONGESTION-DESIGN.md section 9).
       # While shouldStop stands, the stop logic owns the regime and
-      # the shaping stays frozen out. It runs before 6) on purpose:
+      # the shaping stays frozen out. It runs before 7) on purpose:
       # the terminal profile keeps the final say in the committed-
       # stop regime, whose gate overlaps this one's.
       self.output_a_target = self.congestion_shaping.update(self.output_a_target, self.dt,
                                                             lead_one.status, v_ego, lead_one.dRel,
                                                             lead_one.aLeadK, self.output_should_stop)
 
-      # 6) stop-approach shaping toward Mo's terminal profile
+      # 6) brake-onset shaping, round 2 (BRAKE-ONSET.md sections
+      # 6-7): a gentle onset's peak jerk sits in the single-frame
+      # step with which the command leaves its positive plateau
+      # (route 54 event 1: jerk 1.37), one phase before round 1's
+      # -0.30 trigger could see it, so this stage caps the downward
+      # jerk of the step itself at 0.60 m/s^2/s with a release line
+      # out = max(cmd, prev_out - J*dt). Engagement is triple-gated
+      # (sustained positive plateau + a descent beginning + this
+      # cycle's MPC trajectory minimum confirming a real onset),
+      # because in following the raw command's downward edges are
+      # dither, not onsets - every ungated variant raised the
+      # following-pool reversal rate. A descent gentler than the cap
+      # (a seep-in onset) passes bit-identical, so round 1's t90
+      # double-delay cannot recur; the stage never deepens the
+      # command; the genuine-braking family (aLeadK <= -0.4 shoulder
+      # included) blends the held offset out at 2.0 m/s^2/s instead
+      # of round 1's single-frame release. The trajectory minimum
+      # is read from this cycle's MPC solution (a_desired_trajectory
+      # was set above, before this block). ORDERING CONTRACT: this
+      # stage runs BEFORE 7) - in the small overlap the terminal
+      # profile takes precedence.
+      self.output_a_target = self.brake_onset_shaper.update(self.output_a_target, self.dt,
+                                                            lead_one.status, lead_one.aLeadK,
+                                                            self.output_should_stop,
+                                                            float(np.min(self.a_desired_trajectory)))
+
+      # 7) stop-approach shaping toward Mo's terminal profile
       # (STOP-APPROACH.md): in the committed-stop regime (lead stopped,
       # crawl speed, <= 12 m of travel left) the blend tapers to about
       # -0.2 while Mo holds a firm plateau (-0.57..-0.8), so the
@@ -326,21 +355,21 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       # genuine-braking lockout (aLeadK <= -1.0 / command <= -1.5 /
       # FCW disarm it for the rest of that stop), which keeps the
       # G1/G2 guard windows bit-identical by construction. ORDERING
-      # CONTRACT: this stage must run AFTER the brake-onset stage
-      # (BRAKE-ONSET.md) once that lands - in the small overlap the
-      # terminal profile takes precedence over the onset coast floor.
+      # CONTRACT (satisfied since the brake-onset round-2 build):
+      # this stage runs AFTER 6) brake-onset - in the small overlap
+      # the terminal profile takes precedence over the onset shaping.
       self.output_a_target = self.stop_approach_shaper.update(self.output_a_target, v_ego,
                                                               lead_one.status, lead_one.vRel,
                                                               lead_one.dRel, lead_one.aLeadK, self.fcw)
 
-      # 7) free-accel build-up (型2): with no lead and a real set-speed
+      # 8) free-accel build-up (型2): with no lead and a real set-speed
       # deficit, fit the command's rise to Mo's measured build-up
       # profile (one-pole lag, tau by speed - see FreeAccelBuildup in
       # e2e_longitudinal_shaping.py). The ceiling (step 1) is
       # untouched - this shapes the approach to the level, never the
-      # level. Its gate (no lead, positive command) and 6)'s gate
+      # level. Its gate (no lead, positive command) and 7)'s gate
       # (stopped lead, negative command) are mutually exclusive on
-      # every frame, so running last cannot interact with 6): while
+      # every frame, so running last cannot interact with 7): while
       # the gate is closed the state tracks the final command, so
       # engagement never starts from a stale value. Downward moves and
       # any lead/reset pass instantly.
