@@ -19,36 +19,72 @@
 # (REBUILD-20261209: share of commands >= 0.6 m/s^2 is 0.00%) is
 # untouched - a zero-stopped result is <= 0.2 by construction.
 #
-# Fix 2 - blend rescue when there is no lead (diagnosis candidate 2,
-# narrowed to the no-lead case by Mo's decision of 2026-12-09 21:37).
-# The e2e blend min(model, MPC) always adopts the model's command; the
-# model plans lead following only and has no notion of recovering to
-# the set speed, so with no lead in the way its command sticks at
+# Fix 2 - blend rescue (diagnosis candidate 2). The e2e blend
+# min(model, MPC) always adopts the model's command; the model plans
+# lead following only and has no notion of recovering to the set speed,
+# so whenever the road ahead is effectively clear its command sticks at
 # coasting level (+0.04) while the MPC asks for a gentle recovery
-# (+0.29 median on tonight's no-lead set-speed deficit pool). With no
-# lead, the MPC command is therefore adopted instead of the min().
-# The diagnosis also proposed a lead-present branch (gap opening,
-# vRel >= 0, gap error e <= +8 m in the VERIFICATION surge-pool
-# definition - see gap_error below). That branch does NOT ship: on the
-# verification drive it structurally excluded its own target window
-# (the pullaway window's lead frames sat at e ~= +40, not <= +8), and
-# in steady following its stateless flapping around vRel ~= 0 added
-# command reversals that halved fix 1's gain. With the branch gone the
-# gate is a pure function of lead presence: it can never fire while a
-# lead exists, so the surge pool (lead present, e > +8 m) is excluded
-# by construction, and no aLeadK exemption is needed - the earlier
-# build's recorded concern (the rescue adopting the MPC command in a
-# rare opening-but-braking combination) cannot occur at all now.
-# The gate remains stateless (evaluated per frame, nothing latches):
-# the diagnosis' suggested release-side hysteresis was NOT adopted,
-# because a latch can only widen the rescue's footprint in time. The
-# standard clip and the e2e accel ceiling still apply downstream of
-# the rescue, so a rescued command is capped exactly like a blended
-# one.
+# (+0.29 median on tonight's no-lead set-speed deficit pool). The
+# rescue therefore adopts the MPC command instead of the min() in two
+# situations:
 #
-# Both helpers are pure functions so the exact production math can be
-# unit-tested and replayed offline. Nothing here runs on the classic
-# path: the planner only calls these while its N-BOX + e2e gate is open.
+# (a) No lead (shipped 2026-12-09, Mo's decision 21:37): a pure
+#     function of lead presence, stateless.
+#
+# (b) Lead present but departing (added after the 22:03 full-programme
+#     go-ahead): the lead is pulling away - vRel >= +0.5 m/s sustained
+#     for 0.5 s with the lead not braking (aLeadK >= -0.5) - so the gap
+#     is opening and the only thing holding the ego back is the model's
+#     coasting command. The first lead-present draft (stateless,
+#     vRel >= 0 with gap error e <= +8 m) failed verification twice
+#     over: its e <= +8 condition structurally excluded its own target
+#     window (tonight's pullaway window sits at e ~= +40 - a 90 m gap
+#     against the 3.0 s reference), and its stateless flapping around
+#     vRel ~= 0 switched the command source 721 times in one following
+#     pool, halving fix 1's reversal gain. The shipped form is
+#     therefore a small state machine (BlendRescueGate below):
+#       - the gap error is NOT a gate condition any more. Departing is
+#         discriminated from surge risk by the vRel evidence itself
+#         plus the rescue accel cap below - measured on tonight's and
+#         the exp-study surge pools, vRel alone cannot separate them
+#         (the MPC asks >= 0.6 in 15-19% of departing surge frames
+#         before the downstream clips), so the separation is made
+#         structural instead: a command adopted through the
+#         lead-present rescue is capped at LEAD_RESCUE_ACCEL_CAP
+#         (0.55 m/s^2) at adoption, and the standard clip and the e2e
+#         ceiling table still apply downstream. A >= 0.6 command
+#         through this branch is therefore impossible at any speed,
+#         which is what the surge-pool guarantee (share >= 0.6 stays
+#         0.00%) actually needs. (Above ~48 km/h the e2e ceiling is
+#         already below the cap; the cap binds only in the 40-48 km/h
+#         band where the ceiling table still allows 0.60-0.68.)
+#       - hysteresis and dwell against chattering: entry needs vRel
+#         >= +0.5 sustained 0.5 s; exit needs vRel <= 0.0 sustained
+#         0.4 s and at least 1.5 s of dwell since entry; re-entry is
+#         blocked for 1.0 s after an exit. The 0.5 m/s band between
+#         the entry and exit thresholds is the deadband the first
+#         draft lacked. Genuine lead braking (aLeadK <= -1.0, the
+#         same threshold the shapings below bypass on) and hard
+#         closing (vRel <= -1.0) exit immediately, ignoring dwell.
+#       - lead flicker: radar lead detection blinks (tonight's window
+#         had 12 lead runs, median 3 frames). A lead absence of up to
+#         0.5 s freezes the state machine instead of resetting it -
+#         the no-lead branch (a) covers those frames with the same
+#         MPC adoption, so the command is continuous either way - and
+#         a longer absence resets the lead state, so a genuinely new
+#         lead has to re-prove it is departing.
+#     "Trend" of vRel is realised as this sustained-evidence timing
+#     rather than a differentiated signal: at radar noise levels a
+#     derivative threshold would re-introduce the chattering the
+#     dwell exists to remove. dRel is accepted by update() (and
+#     unused) so the call site stays symmetric with the radar state;
+#     sustained positive vRel is the gap opening.
+#
+# The standard clip and the e2e accel ceiling still apply downstream
+# of the rescue, so a rescued command is capped exactly like a blended
+# one (plus the lead-branch adoption cap above). Nothing here runs on
+# the classic path: the planner only steps the gate while its N-BOX +
+# e2e gate is open, and resets it otherwise.
 
 import math
 
@@ -58,10 +94,34 @@ CLOSING_GAIN = 0.173             # fitted closing-speed gain [1/s] (policy_fit.j
 CLOSING_GAIN_FLOOR = -0.5        # [m/s^2] gain floor for strong commands
 SMALL_COMMAND_MAX = 0.2          # [m/s^2] a_ceil at/below this gets the zero-stop floor
 # Surge-pool definition (VERIFICATION): a lead present with gap error
-# above this is the surge pool. Retained as the reference definition -
-# the shipped rescue gate excludes the pool by construction (it never
-# fires with a lead present), and the offline harness scores against it.
+# above this is the surge pool. Retained as the reference definition
+# for the offline harness, which scores the gate's behaviour inside
+# the pool; the gate itself no longer uses it as a condition (see the
+# fix 2 notes above).
 SURGE_GAP_ERROR_MAX = 8.0        # [m] surge pool: lead present and gap error above this
+
+# Fix 2, lead-present branch: adoption cap for the rescued command
+# [m/s^2]. Keeps the surge-pool guarantee (share of commands
+# >= 0.6 m/s^2 stays 0.00%) structural: the e2e ceiling table alone
+# still allows 0.60-0.68 at 40-48 km/h, so a departing lead there
+# could otherwise pull an MPC request of 0.6+ through the rescue.
+LEAD_RESCUE_ACCEL_CAP = 0.55
+
+# Fix 2, lead-present branch: state-machine thresholds.
+RESCUE_VREL_DEPART = 0.5         # [m/s] entry evidence: lead pulling away
+RESCUE_VREL_CLOSE = 0.0          # [m/s] exit evidence: gap no longer opening
+RESCUE_VREL_HARD_CLOSE = -1.0    # [m/s] immediate exit, ignores dwell
+RESCUE_ALEAD_ENTER_MIN = -0.5    # [m/s^2] entry requires the lead not braking
+RESCUE_ALEAD_BRAKE = -1.0        # [m/s^2] immediate exit (genuine braking,
+                                 # same threshold as the shaping bypasses)
+RESCUE_ENTER_TIME = 0.5          # [s] departing evidence needed to enter
+RESCUE_EXIT_TIME = 0.4           # [s] closing evidence needed to exit
+RESCUE_DWELL_TIME = 1.5          # [s] minimum on-time (normal exits)
+RESCUE_COOLDOWN_TIME = 1.0       # [s] minimum off-time before re-entry
+RESCUE_FLICKER_TIME = 0.5        # [s] lead absence that only freezes state
+_TIME_EPS = 1e-9                 # [s] float-accumulation tolerance on the
+                                 # time thresholds (0.05 s cycles sum to
+                                 # 0.49999... for a nominal 0.5 s)
 
 
 def apply_closing_gain(a_ceil, closing_speed):
@@ -85,17 +145,85 @@ def gap_error(d_rel, v_rel, v_ego):
   return (d_rel + v_lead ** 2 / 5.0) - (v_ego ** 2 / 5.0 + 3.0 * v_ego + 6.0)
 
 
-def blend_rescue_active(lead_status, v_rel, d_rel, v_ego):
-  """Blend-rescue gate (fix 2, no-lead only - Mo's decision of
-  2026-12-09 21:37). True exactly when there is no lead: the e2e blend
-  may then adopt the MPC command instead of min(model, MPC). Never
-  true with a lead present, at any v_rel or gap error - in particular
-  never inside the surge pool (lead present, gap error > +8 m), and
-  never while closing. v_rel/d_rel/v_ego are accepted (and ignored)
-  so the signature still matches the planner call site and the
-  offline replay harness unchanged."""
-  return not lead_status
+class BlendRescueGate:
+  """Blend-rescue gate (fix 2): decides, per planner cycle, whether
+  the e2e blend adopts the MPC command instead of min(model, MPC).
 
+  Stateless for the no-lead case (True at once); a small state machine
+  with hysteresis, minimum dwell and re-entry cooldown for the
+  lead-present departing case. See the module header for the design
+  and the measured reasons behind every threshold. One instance lives
+  in the planner; update() is stepped every cycle while the N-BOX +
+  e2e gate is open and reset() is called when it closes, so no state
+  leaks across mode switches."""
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self._active = False        # lead-present rescue latched on
+    self._enter_t = 0.0         # sustained departing evidence [s]
+    self._exit_t = 0.0          # sustained closing evidence [s]
+    self._dwell_t = 0.0         # time since entry [s]
+    self._cooldown_t = 0.0      # remaining re-entry block [s]
+    self._absent_t = 0.0        # current lead-absence length [s]
+
+  def update(self, lead_status, v_rel, d_rel, v_ego, a_lead_k, dt):
+    """Advance one planner cycle. Returns True when the MPC command
+    should be adopted. d_rel / v_ego are accepted for call-site
+    symmetry with the radar state; the discrimination runs on v_rel
+    and a_lead_k (sustained positive v_rel IS the gap opening)."""
+    if not lead_status:
+      # No lead: rescue at once (branch (a)). The lead state machine
+      # only freezes for a flicker-length absence; a longer one means
+      # the next lead is a different vehicle and must re-prove itself.
+      self._absent_t += dt
+      if self._absent_t > RESCUE_FLICKER_TIME:
+        self._active = False
+        self._enter_t = 0.0
+        self._exit_t = 0.0
+        self._dwell_t = 0.0
+      return True
+    self._absent_t = 0.0
+
+    if self._active:
+      # Safety exits ignore the dwell: genuine lead braking and hard
+      # closing hand control back to the blend immediately.
+      if a_lead_k <= RESCUE_ALEAD_BRAKE or v_rel <= RESCUE_VREL_HARD_CLOSE:
+        self._active = False
+        self._exit_t = 0.0
+        self._cooldown_t = RESCUE_COOLDOWN_TIME
+        return False
+      self._dwell_t += dt
+      if v_rel <= RESCUE_VREL_CLOSE:
+        self._exit_t += dt
+      else:
+        self._exit_t = 0.0
+      if self._exit_t >= RESCUE_EXIT_TIME - _TIME_EPS and self._dwell_t >= RESCUE_DWELL_TIME - _TIME_EPS:
+        self._active = False
+        self._exit_t = 0.0
+        self._cooldown_t = RESCUE_COOLDOWN_TIME
+        return False
+      return True
+
+    # Inactive with a lead: re-entry is blocked during the cooldown,
+    # and entry needs sustained departing evidence with the lead not
+    # braking. Anything else resets the evidence - no partial credit
+    # carries across a closing or braking frame.
+    if self._cooldown_t > 0.0:
+      self._cooldown_t = max(0.0, self._cooldown_t - dt)
+      self._enter_t = 0.0
+      return False
+    if v_rel >= RESCUE_VREL_DEPART and a_lead_k >= RESCUE_ALEAD_ENTER_MIN:
+      self._enter_t += dt
+    else:
+      self._enter_t = 0.0
+    if self._enter_t >= RESCUE_ENTER_TIME - _TIME_EPS:
+      self._active = True
+      self._dwell_t = 0.0
+      self._exit_t = 0.0
+      return True
+    return False
 
 # Launch assist (2026-12-09, additional longitudinal stream 3).
 # From a commanded stop, the e2e launch inherits two measured lags

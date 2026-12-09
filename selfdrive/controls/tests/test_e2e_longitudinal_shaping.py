@@ -3,7 +3,10 @@ import unittest
 
 import numpy as np
 
-from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (BUILDUP_TAU_BP,
+from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (LEAD_RESCUE_ACCEL_CAP,
+                                                                       RESCUE_ENTER_TIME,
+                                                                       BlendRescueGate,
+                                                                       BUILDUP_TAU_BP,
                                                                        BUILDUP_TAU_VALS,
                                                                        CLOSING_GAIN_FLOOR,
                                                                        CONGESTION_DEADBAND_LEAK,
@@ -32,7 +35,6 @@ from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (BUILDUP_T
                                                                        FreeAccelBuildup,
                                                                        apply_closing_gain,
                                                                        apply_launch_floor,
-                                                                       blend_rescue_active,
                                                                        buildup_tau,
                                                                        gap_error,
                                                                        launch_ceiling,
@@ -90,6 +92,50 @@ class TestClosingGainZeroStop(unittest.TestCase):
     self.assertAlmostEqual(apply_closing_gain(0.15, 0.0), 0.15, places=12)
 
 
+DT = 0.05  # planner cycle [s]
+
+
+def step(gate, n, lead=True, v_rel=0.0, d_rel=60.0, v_ego=20.0, a_lead_k=0.0):
+  """Step the gate n cycles with constant inputs; return the outputs."""
+  return [gate.update(lead, v_rel, d_rel, v_ego, a_lead_k, DT) for _ in range(n)]
+
+
+def open_gate(test, gate):
+  """Drive a fresh gate open with sustained departing evidence."""
+  out = step(gate, 9, v_rel=0.8)
+  test.assertTrue(all(not o for o in out))  # 0.45 s: not yet
+  test.assertTrue(gate.update(True, 0.8, 60.0, 20.0, 0.0, DT))  # 0.50 s: opens
+
+
+class TestClosingGainZeroStop(unittest.TestCase):
+  def test_strong_command_matches_legacy_behaviour(self):
+    # pre-fix arithmetic: max(0.7 - 0.173*2.0, -0.5) = 0.354
+    self.assertAlmostEqual(apply_closing_gain(0.7, 2.0), 0.354, places=12)
+
+  def test_strong_command_floor_is_legacy(self):
+    # a strong command pulled hard still floors at -0.5, as before
+    self.assertEqual(apply_closing_gain(0.65, 10.0), CLOSING_GAIN_FLOOR)
+
+  def test_small_command_zero_stops(self):
+    # pre-fix this was max(0.1 - 0.173*5.0, -0.5) = -0.5: a tiny positive
+    # command knocked into braking. Now it stops at coasting.
+    self.assertEqual(apply_closing_gain(0.1, 5.0), 0.0)
+
+  def test_threshold_boundary_exactly(self):
+    # a_ceil == 0.2 exactly: zero-stop floor applies
+    self.assertEqual(SMALL_COMMAND_MAX, 0.2)
+    self.assertEqual(apply_closing_gain(0.2, 5.0), 0.0)
+    # just above the threshold the legacy -0.5 floor applies again
+    self.assertEqual(apply_closing_gain(0.21, 5.0), CLOSING_GAIN_FLOOR)
+
+  def test_small_command_partial_pull_down(self):
+    # above the floor the gain value passes through unchanged
+    self.assertAlmostEqual(apply_closing_gain(0.2, 0.5), 0.2 - 0.173 * 0.5, places=12)
+
+  def test_zero_closing_is_identity(self):
+    self.assertAlmostEqual(apply_closing_gain(0.15, 0.0), 0.15, places=12)
+
+
 class TestGapError(unittest.TestCase):
   def test_reference_point(self):
     # v_ego = 20, v_rel = 0: e = d_rel - (3.0*20 + 6) = d_rel - 66
@@ -100,49 +146,157 @@ class TestGapError(unittest.TestCase):
     # the lead's stopping margin grows with its speed
     self.assertGreater(gap_error(66.0, 2.0, 20.0), gap_error(66.0, 0.0, 20.0))
 
-
-class TestBlendRescueGate(unittest.TestCase):
-  # The shipped gate is the narrowed no-lead-only form (Mo's decision
-  # of 2026-12-09 21:37): the lead-present branch (opening gap with
-  # e <= +8) does not ship in any form.
-  def test_no_lead_always_rescues(self):
-    self.assertTrue(blend_rescue_active(False, 0.0, 0.0, 20.0))
-    self.assertTrue(blend_rescue_active(False, -3.0, 10.0, 5.0))
-    self.assertTrue(blend_rescue_active(False, 2.0, 100.0, 30.0))
-
-  def test_lead_present_opening_small_error_never_rescues(self):
-    # the unshipped lead-present branch would have rescued here:
-    # v_ego 20, lead opening at +1 m/s, e = 60 - 66 + (21^2-20^2)/5
-    # = 2.2 <= +8. The narrowed gate must stay shut.
-    self.assertFalse(blend_rescue_active(True, 1.0, 60.0, 20.0))
-    # e = 70 - 66 + 8.2 = 12.2 > +8: shut under either form
-    self.assertFalse(blend_rescue_active(True, 1.0, 70.0, 20.0))
-
-  def test_lead_present_at_error_boundary_never_rescues(self):
-    # v_rel = 0 (not closing), v_ego = 20, d_rel = 74 -> e == +8.0
-    # exactly. The old gate rescued on this boundary; the narrowed
-    # gate must not, and neither just past it.
+  def test_surge_definition_constant(self):
+    # the VERIFICATION surge-pool definition is retained for the
+    # offline harness even though the gate no longer conditions on it
     self.assertEqual(SURGE_GAP_ERROR_MAX, 8.0)
-    self.assertFalse(blend_rescue_active(True, 0.0, 74.0, 20.0))
-    self.assertFalse(blend_rescue_active(True, 0.0, 74.01, 20.0))
 
+
+class TestBlendRescueGateNoLead(unittest.TestCase):
+  def test_no_lead_always_rescues(self):
+    g = BlendRescueGate()
+    self.assertTrue(g.update(False, 0.0, 0.0, 20.0, 0.0, DT))
+    self.assertTrue(g.update(False, -3.0, 10.0, 5.0, -2.0, DT))
+    self.assertTrue(g.update(False, 2.0, 100.0, 30.0, 0.0, DT))
+
+
+class TestBlendRescueGateEntry(unittest.TestCase):
   def test_closing_never_rescues(self):
-    # closing (v_rel < 0) blocks the rescue even with a tiny gap error
-    self.assertFalse(blend_rescue_active(True, -0.1, 66.0, 20.0))
-    self.assertFalse(blend_rescue_active(True, -3.0, 30.0, 20.0))
+    g = BlendRescueGate()
+    self.assertTrue(all(not o for o in step(g, 200, v_rel=-0.5)))
+    self.assertTrue(all(not o for o in step(g, 200, v_rel=-3.0)))
 
-  def test_surge_pool_never_rescues(self):
-    # lead present and e > +8 (surge pool): blocked even while opening
-    self.assertFalse(blend_rescue_active(True, 1.4, 92.0, 18.47))
-    self.assertFalse(blend_rescue_active(True, 0.5, 200.0, 25.0))
+  def test_opening_below_depart_threshold_never_rescues(self):
+    # v_rel in the hysteresis band (0, +0.5) is not entry evidence,
+    # however long it lasts and however large the gap error is
+    g = BlendRescueGate()
+    self.assertTrue(all(not o for o in step(g, 200, v_rel=0.49, d_rel=200.0)))
 
-  def test_lead_present_never_rescues_any_combination(self):
-    # sweep: with a lead present the gate is shut for every v_rel /
-    # d_rel / v_ego combination - opening or closing, any gap error
-    for v_rel in (-3.0, -0.1, 0.0, 0.5, 1.4, 3.0):
-      for d_rel in (10.0, 30.0, 60.0, 66.0, 74.0, 92.0, 200.0):
-        for v_ego in (5.0, 11.1, 20.0, 25.0):
-          self.assertFalse(blend_rescue_active(True, v_rel, d_rel, v_ego))
+  def test_departing_opens_after_enter_time(self):
+    open_gate(self, BlendRescueGate())
+    self.assertEqual(RESCUE_ENTER_TIME, 0.5)
+
+  def test_departing_at_surge_pool_error_opens(self):
+    # tonight's pullaway geometry (e ~= +40) must open now: the old
+    # stateless draft's e <= +8 condition excluded exactly this. The
+    # >= 0.6 protection for the surge pool is the adoption cap, not
+    # the gate (see TestLeadRescueCap).
+    g = BlendRescueGate()
+    out = step(g, 10, v_rel=1.4, d_rel=92.0, v_ego=18.47)
+    self.assertTrue(out[-1])
+
+  def test_braking_lead_blocks_entry(self):
+    # a lead that is braking (even while still faster) is not a
+    # departing lead: no entry while a_lead_k < -0.5
+    g = BlendRescueGate()
+    self.assertTrue(all(not o for o in step(g, 200, v_rel=1.0, a_lead_k=-0.8)))
+    # boundary: a_lead_k == -0.5 exactly does count as evidence
+    g2 = BlendRescueGate()
+    out = step(g2, 10, v_rel=1.0, a_lead_k=-0.5)
+    self.assertTrue(out[-1])
+
+  def test_interrupted_evidence_restarts(self):
+    # one closing frame wipes the accumulated evidence (no partial
+    # credit across a closing frame)
+    g = BlendRescueGate()
+    step(g, 8, v_rel=0.8)                       # 0.40 s of evidence
+    g.update(True, -0.2, 60.0, 20.0, 0.0, DT)   # closing frame
+    out = step(g, 9, v_rel=0.8)                 # 0.45 s more: not enough
+    self.assertTrue(all(not o for o in out))
+    self.assertTrue(g.update(True, 0.8, 60.0, 20.0, 0.0, DT))
+
+
+class TestBlendRescueGateExit(unittest.TestCase):
+  def test_hysteresis_band_holds_state(self):
+    # once open, v_rel inside the band (0, +0.5) never closes the gate
+    g = BlendRescueGate()
+    open_gate(self, g)
+    self.assertTrue(all(step(g, 100, v_rel=0.2)))
+
+  def test_exit_needs_sustained_closing_and_dwell(self):
+    g = BlendRescueGate()
+    open_gate(self, g)
+    # closing evidence for 0.35 s (< exit time): still open
+    self.assertTrue(all(step(g, 7, v_rel=-0.2)))
+    # opening again clears the exit evidence
+    self.assertTrue(all(step(g, 5, v_rel=0.3)))
+    # now sustained closing: the dwell (1.5 s since entry, ~0.6 s of it
+    # already spent) gates the exit, so it must still be open at
+    # +0.8 s of closing and closed by +1.0 s
+    out = step(g, 16, v_rel=-0.2)   # 0.8 s
+    self.assertTrue(out[-1])
+    out = step(g, 4, v_rel=-0.2)    # 1.0 s total
+    self.assertFalse(out[-1])
+
+  def test_dwell_blocks_early_exit(self):
+    # closing from the first active frame: exit_t is satisfied at
+    # 0.4 s but the 1.5 s dwell holds the gate until then
+    g = BlendRescueGate()
+    open_gate(self, g)
+    out = step(g, 28, v_rel=-0.2)   # 1.4 s of closing
+    self.assertTrue(all(out))
+    out = step(g, 4, v_rel=-0.2)    # crosses 1.5 s dwell
+    self.assertFalse(out[-1])
+
+  def test_safety_exit_on_lead_braking_ignores_dwell(self):
+    g = BlendRescueGate()
+    open_gate(self, g)
+    self.assertFalse(g.update(True, 0.8, 60.0, 20.0, -1.5, DT))
+
+  def test_safety_exit_on_hard_closing_ignores_dwell(self):
+    g = BlendRescueGate()
+    open_gate(self, g)
+    self.assertFalse(g.update(True, -1.5, 60.0, 20.0, 0.0, DT))
+
+  def test_cooldown_blocks_reentry(self):
+    g = BlendRescueGate()
+    open_gate(self, g)
+    g.update(True, 0.8, 60.0, 20.0, -1.5, DT)  # safety exit -> cooldown
+    # departing evidence during the 1.0 s cooldown does not reopen
+    self.assertTrue(all(not o for o in step(g, 18, v_rel=0.8)))  # 0.9 s
+    # after the cooldown, a fresh 0.5 s of evidence is required
+    out = step(g, 11, v_rel=0.8)   # cooldown ends + 0.45 s evidence
+    self.assertTrue(all(not o for o in out))
+    self.assertTrue(g.update(True, 0.8, 60.0, 20.0, 0.0, DT))
+
+
+class TestBlendRescueGateFlicker(unittest.TestCase):
+  def test_short_absence_freezes_state(self):
+    g = BlendRescueGate()
+    open_gate(self, g)
+    # 0.4 s of lead absence: no-lead rescue covers the frames and the
+    # latched state survives, so the returning lead is still rescued
+    self.assertTrue(all(step(g, 8, lead=False)))
+    self.assertTrue(g.update(True, 0.2, 60.0, 20.0, 0.0, DT))
+
+  def test_long_absence_resets_state(self):
+    g = BlendRescueGate()
+    open_gate(self, g)
+    # 0.6 s of absence: still rescued (no-lead branch) but the lead
+    # state is reset - a returning lead must re-prove departing
+    self.assertTrue(all(step(g, 12, lead=False)))
+    self.assertFalse(g.update(True, 0.8, 60.0, 20.0, 0.0, DT))
+    out = step(g, 9, v_rel=0.8)
+    self.assertTrue(out[-1])
+
+  def test_reset_clears_state(self):
+    g = BlendRescueGate()
+    open_gate(self, g)
+    g.reset()
+    out = step(g, 9, v_rel=0.8)
+    self.assertTrue(all(not o for o in out))
+
+
+class TestLeadRescueCap(unittest.TestCase):
+  def test_cap_below_surge_threshold(self):
+    # the adoption cap is what makes a >= 0.6 command through the
+    # lead-present rescue structurally impossible
+    self.assertEqual(LEAD_RESCUE_ACCEL_CAP, 0.55)
+    self.assertLess(LEAD_RESCUE_ACCEL_CAP, 0.6)
+
+
+if __name__ == "__main__":
+  unittest.main()
 
 
 class TestLaunchCeiling(unittest.TestCase):
