@@ -18,7 +18,8 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (LAUNCH_ARM_MAX_V, LAUNCH_WINDOW_S,
-  BrakeOnsetShaper, CongestionSyncShaping, FreeAccelBuildup, StopApproachShaper, apply_closing_gain, apply_launch_floor, blend_rescue_active, launch_floor_active)
+  BrakeOnsetShaper, CongestionSyncShaping, FreeAccelBuildup, StopApproachShaper, apply_closing_gain, apply_launch_floor, blend_rescue_active, launch_floor_active,
+  BlendRescueGate, LEAD_RESCUE_ACCEL_CAP)
 
 A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -80,6 +81,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.stop_approach_shaper = StopApproachShaper()  # local mod (2026-12-09): e2e stage-5 state, N-BOX only use
     self.free_accel_buildup = FreeAccelBuildup()  # e2e free-accel build-up lag (N-BOX only, see update())
     self.congestion_shaping = CongestionSyncShaping()  # local mod (2026-12-09): e2e congestion-sync state, N-BOX only use
+    self.rescue_gate = BlendRescueGate()  # local mod (2026-12-09): e2e blend-rescue gate state, N-BOX only use
     self.brake_onset_shaper = BrakeOnsetShaper()  # local mod (2026-12-09): e2e brake-onset state, N-BOX only use
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
@@ -191,25 +193,38 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
     if self.is_e2e(sm):
-      # local mod (2026-12-09): blend rescue with no lead, N-BOX only
-      # (G1 diagnosis candidate 2, narrowed to the no-lead case - see
-      # e2e_longitudinal_shaping.py). The model plans lead following
-      # only and never recovers to the set speed, so with no lead the
-      # MPC command is adopted instead of the min() blend. The gate is
-      # stateless and can never fire while a lead is present (the
-      # surge pool included); the standard clip and the e2e ceiling
-      # below still apply to the rescued command, and the classic
-      # path never enters here.
+      # local mod (2026-12-09): blend rescue, N-BOX only (G1 diagnosis
+      # candidate 2 - see e2e_longitudinal_shaping.py). The model plans
+      # lead following only and never recovers to the set speed, so
+      # when the road ahead is effectively clear the MPC command is
+      # adopted instead of the min() blend: at once with no lead, and
+      # through the gate's state machine when a lead is present but
+      # departing (sustained vRel >= +0.5, hysteresis + dwell +
+      # cooldown against source chattering). A command adopted with a
+      # lead present is capped at LEAD_RESCUE_ACCEL_CAP on adoption,
+      # which keeps the surge-pool guarantee (no >= 0.6 commands)
+      # structural; the standard clip and the e2e ceiling below still
+      # apply to rescued commands, and the classic path never enters
+      # here (the gate is only stepped inside this branch and is reset
+      # in the classic branch, so no state leaks across mode switches).
       lead_one = sm['radarState'].leadOne
-      if (self.CP.carFingerprint == "HONDA_NBOX_2G" and not reset_state and
-          blend_rescue_active(lead_one.status, lead_one.vRel, lead_one.dRel, v_ego)):
-        output_a_target = output_a_target_mpc
+      if self.CP.carFingerprint == "HONDA_NBOX_2G":
+        rescue = self.rescue_gate.update(lead_one.status, lead_one.vRel, lead_one.dRel,
+                                         v_ego, lead_one.aLeadK, self.dt)
+        if rescue and not reset_state:
+          if lead_one.status:
+            output_a_target = min(output_a_target_mpc, LEAD_RESCUE_ACCEL_CAP)
+          else:
+            output_a_target = output_a_target_mpc
+        else:
+          output_a_target = min(output_a_target_e2e, output_a_target_mpc)
       else:
         output_a_target = min(output_a_target_e2e, output_a_target_mpc)
       self.output_should_stop = output_should_stop_e2e or output_should_stop_mpc
       if output_a_target < output_a_target_mpc:
         self.mpc.source = LongitudinalPlanSource.e2e
     else:
+      self.rescue_gate.reset()
       output_a_target = output_a_target_mpc
       self.output_should_stop = output_should_stop_mpc
       self.stop_approach_shaper.reset()  # local mod (2026-12-09): no stage-5 state while e2e is inactive
