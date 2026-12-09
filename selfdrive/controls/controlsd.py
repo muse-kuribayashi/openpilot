@@ -18,7 +18,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, S
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.e2e_lateral_shaping import e2e_lateral_update, initial_state as e2e_lat_initial_state, \
-  path_deviation_and_guard as e2e_lat_deviation_and_guard
+  path_deviation_and_guard as e2e_lat_deviation_and_guard, PULL_MIN_SPEED as e2e_lat_pull_min_speed
 from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
@@ -92,10 +92,13 @@ class Controls(ControlsExt):
     if not gate:
       self.e2e_lat_state = e2e_lat_initial_state()
       return self.desired_curvature
-    dev, guard_ok = e2e_lat_deviation_and_guard(model_v2, lat_active, standstill, CS.vEgo)
+    dev, centre, guard_ok = e2e_lat_deviation_and_guard(model_v2, lat_active, standstill, CS.vEgo)
     frozen = CS.steeringPressed or model_v2.meta.laneChangeState != LaneChangeState.off
+    # The round-4 centre-pull additionally requires the highway band
+    # (see lib/e2e_lateral_shaping.py); the damping ignores this gate.
+    pull_ok = guard_ok and CS.vEgo >= e2e_lat_pull_min_speed
     self.e2e_lat_state, shaped = e2e_lateral_update(self.e2e_lat_state, self.desired_curvature,
-                                                    dev, guard_ok, frozen, DT_CTRL)
+                                                    dev, centre, pull_ok, frozen, DT_CTRL)
     return shaped if lat_active else self.desired_curvature
 
   def state_control(self):
