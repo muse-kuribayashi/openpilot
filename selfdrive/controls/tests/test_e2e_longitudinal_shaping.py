@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import unittest
 
-from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (CLOSING_GAIN_FLOOR,
+from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (BUILDUP_TAU_BP,
+                                                                       BUILDUP_TAU_VALS,
+                                                                       CLOSING_GAIN_FLOOR,
                                                                        LAUNCH_CEIL_BP,
                                                                        LAUNCH_CEIL_VALS,
                                                                        LAUNCH_MAX_V,
@@ -14,9 +16,11 @@ from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (CLOSING_G
                                                                        STOP_APPROACH_MAX_V,
                                                                        SURGE_GAP_ERROR_MAX,
                                                                        StopApproachShaper,
+                                                                       FreeAccelBuildup,
                                                                        apply_closing_gain,
                                                                        apply_launch_floor,
                                                                        blend_rescue_active,
+                                                                       buildup_tau,
                                                                        gap_error,
                                                                        launch_ceiling,
                                                                        launch_floor_active,
@@ -309,6 +313,95 @@ class TestStopApproachComposition(unittest.TestCase):
     self.assertEqual(self._chain(onset, stopper, -1.8, 8.0, -8.0, 30.0, -1.6), -1.8)
     # the crawl after the event stays unshaped by both stages
     self.assertEqual(self._chain(onset, stopper, -0.25, 2.0, -2.0, 9.0, 0.0), -0.25)
+
+class TestBuildupTau(unittest.TestCase):
+  def test_table_values(self):
+    # the shipped table: Mo's fitted band taus (0.55 / 0.95 / 1.475) x 0.8
+    self.assertEqual(BUILDUP_TAU_BP, [3.0, 8.5, 14.0, 20.0])
+    self.assertEqual(BUILDUP_TAU_VALS, [0.45, 0.75, 1.15, 1.15])
+
+  def test_breakpoints_exact(self):
+    for bp, val in zip(BUILDUP_TAU_BP, BUILDUP_TAU_VALS):
+      self.assertAlmostEqual(buildup_tau(bp), val, places=12)
+
+  def test_endpoints_hold(self):
+    # below the first and above the last breakpoint the end values hold
+    self.assertAlmostEqual(buildup_tau(0.0), BUILDUP_TAU_VALS[0], places=12)
+    self.assertAlmostEqual(buildup_tau(40.0), BUILDUP_TAU_VALS[-1], places=12)
+
+  def test_monotone_nondecreasing(self):
+    import numpy as np
+    taus = [buildup_tau(v) for v in np.arange(0.0, 40.01, 0.25)]
+    for a, b in zip(taus, taus[1:]):
+      self.assertLessEqual(a, b + 1e-12)
+
+
+class TestFreeAccelBuildup(unittest.TestCase):
+  DT = 0.05
+
+  def _step_response(self, v_ego, a_cmd=1.0, seconds=8.0):
+    shaper = FreeAccelBuildup()
+    out = []
+    for _ in range(int(seconds / self.DT)):
+      out.append(shaper.update(a_cmd, v_ego, self.DT))
+    return out
+
+  def test_step_response_t50_t90_match_tau_table(self):
+    # one-pole step response: t50 = tau * ln 2, t90 = tau * ln 10,
+    # within one frame (dt) of the analytic values at each table speed
+    import math
+    for v_ego, tau in zip(BUILDUP_TAU_BP, BUILDUP_TAU_VALS):
+      out = self._step_response(v_ego)
+      t50 = next(i * self.DT for i, x in enumerate(out) if x >= 0.5)
+      t90 = next(i * self.DT for i, x in enumerate(out) if x >= 0.9)
+      self.assertAlmostEqual(t50, tau * math.log(2), delta=self.DT)
+      self.assertAlmostEqual(t90, tau * math.log(10), delta=self.DT)
+
+  def test_instant_release_on_downward_step(self):
+    shaper = FreeAccelBuildup()
+    for _ in range(40):
+      shaper.update(1.0, 10.0, self.DT)
+    # any downward move passes instantly, to coasting and into braking
+    self.assertEqual(shaper.update(0.3, 10.0, self.DT), 0.3)
+    self.assertEqual(shaper.update(-0.5, 10.0, self.DT), -0.5)
+
+  def test_output_never_exceeds_command_while_rising(self):
+    import numpy as np
+    rng = np.random.default_rng(20261209)
+    shaper = FreeAccelBuildup()
+    cmd = 0.0
+    for _ in range(2000):
+      cmd = max(0.0, cmd + rng.normal(0.0, 0.05))
+      v_ego = float(rng.uniform(2.0, 30.0))
+      out = shaper.update(cmd, v_ego, self.DT)
+      self.assertLessEqual(out, cmd + 1e-12)
+
+  def test_track_is_identity_and_sets_state(self):
+    shaper = FreeAccelBuildup()
+    for _ in range(40):
+      shaper.update(1.0, 10.0, self.DT)
+    self.assertEqual(shaper.track(0.42), 0.42)
+    self.assertEqual(shaper.x, 0.42)
+    self.assertEqual(shaper.track(-0.3), -0.3)
+    self.assertEqual(shaper.x, -0.3)
+
+  def test_track_then_engage_has_no_discontinuity(self):
+    # gate closed while the command rises (state tracks), then the gate
+    # opens mid-rise: the first engaged output must be within one lag
+    # step of the tracked command - no jump up or down
+    import math
+    shaper = FreeAccelBuildup()
+    shaper.track(0.60)
+    out = shaper.update(0.65, 8.5, self.DT)
+    step = (0.65 - 0.60) * (1.0 - math.exp(-self.DT / buildup_tau(8.5)))
+    self.assertAlmostEqual(out, 0.60 + step, places=12)
+    self.assertGreater(out, 0.60)
+    self.assertLess(out, 0.65)
+
+  def test_equal_command_is_fixed_point(self):
+    shaper = FreeAccelBuildup()
+    shaper.track(0.5)
+    self.assertEqual(shaper.update(0.5, 14.0, self.DT), 0.5)
 
 
 if __name__ == "__main__":

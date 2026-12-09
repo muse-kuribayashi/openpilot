@@ -50,6 +50,8 @@
 # unit-tested and replayed offline. Nothing here runs on the classic
 # path: the planner only calls these while its N-BOX + e2e gate is open.
 
+import math
+
 import numpy as np
 
 CLOSING_GAIN = 0.173             # fitted closing-speed gain [1/s] (policy_fit.json)
@@ -262,3 +264,55 @@ class StopApproachShaper:
     # never a jolt: full authority above 0.8 m/s, none at 0.3 m/s.
     release = float(np.clip((v_ego - 0.30) / 0.5, 0.0, 1.0))
     return min(cmd, stop_approach_floor(d_stop) * release)
+
+# Free-acceleration build-up (2026-12-09, 型-fitting stream 型2).
+# With no lead, the blend rescue (fix 2) fixed the LEVEL of the
+# set-speed recovery (deficit-pool median +0.04 -> +0.29 on the
+# 2026-12-09 evening drive) but not its SHAPE: the adopted MPC command
+# reaches its episode level within a frame or two (a step), while Mo's
+# own free-acceleration build-ups approach their level exponentially -
+# a single one-pole lag fits his aligned profiles at every speed band
+# (comma-four-data/drive-20261209-evening/FREE-ACCEL.md: pooled shape
+# RMS 0.096 for the lag vs 0.113 for a cascaded two-pole; the fork's
+# step shape scores 0.308). The lag constant grows with onset speed
+# (fitted 0.55 / 0.95 / 1.475 s at 2-6 / 6-11 / 11-17 m/s); the table
+# below is the fit x 0.8, rounded, which removes the powertrain /
+# longcontrol lag (~0.2-0.3 s) already inside his realised-accel fit
+# so it is not double-counted on the command. Above 20 m/s the table
+# holds the 11-17 value: there are effectively no full free build-ups
+# at >= 17 m/s in 372 min of manual data (extrapolation, flagged in
+# the design doc). The shaper can only lower or delay a positive
+# command - never raise one - and the planner only calls it with no
+# lead, a positive command, v_ego >= 2.0 (launch/creep is the launch
+# assist's territory), a real set-speed deficit (>= 0.5 m/s) and no
+# shouldStop, so the surge pool and all following behaviour are
+# excluded by construction, and the step-1 ceiling upstream is
+# untouched: this shapes the approach to the level, never the level.
+BUILDUP_TAU_BP = [3.0, 8.5, 14.0, 20.0]        # [m/s]
+BUILDUP_TAU_VALS = [0.45, 0.75, 1.15, 1.15]    # [s]
+
+
+def buildup_tau(v_ego):
+  """Free-accel build-up lag constant [s] at v_ego [m/s]."""
+  return float(np.interp(v_ego, BUILDUP_TAU_BP, BUILDUP_TAU_VALS))
+
+
+class FreeAccelBuildup:
+  """One-pole build-up lag for positive no-lead commands (型2).
+  Rising commands approach through the lag; any downward move passes
+  instantly. While the gate is closed the state tracks the command, so
+  engagement never starts from a stale value."""
+  def __init__(self):
+    self.x = 0.0
+
+  def update(self, a_cmd, v_ego, dt):
+    if a_cmd <= self.x:
+      self.x = a_cmd
+    else:
+      tau = buildup_tau(v_ego)
+      self.x += (a_cmd - self.x) * (1.0 - math.exp(-dt / tau))
+    return self.x
+
+  def track(self, a_cmd):
+    self.x = a_cmd
+    return a_cmd
