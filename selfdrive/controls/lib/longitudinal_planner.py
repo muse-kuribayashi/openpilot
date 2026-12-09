@@ -18,7 +18,7 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (LAUNCH_ARM_MAX_V, LAUNCH_WINDOW_S,
-  FreeAccelBuildup, StopApproachShaper, apply_closing_gain, apply_launch_floor, blend_rescue_active, launch_floor_active)
+  CongestionSyncShaping, FreeAccelBuildup, StopApproachShaper, apply_closing_gain, apply_launch_floor, blend_rescue_active, launch_floor_active)
 
 A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -79,6 +79,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.launch_timer = 0.0  # e2e launch assist window (N-BOX only, see update())
     self.stop_approach_shaper = StopApproachShaper()  # local mod (2026-12-09): e2e stage-5 state, N-BOX only use
     self.free_accel_buildup = FreeAccelBuildup()  # e2e free-accel build-up lag (N-BOX only, see update())
+    self.congestion_shaping = CongestionSyncShaping()  # local mod (2026-12-09): e2e congestion-sync state, N-BOX only use
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -211,6 +212,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       output_a_target = output_a_target_mpc
       self.output_should_stop = output_should_stop_mpc
       self.stop_approach_shaper.reset()  # local mod (2026-12-09): no stage-5 state while e2e is inactive
+      self.congestion_shaping.reset()  # local mod (2026-12-09): no congestion-sync state while e2e is inactive
 
     for idx in range(2):
       accel_clip[idx] = np.clip(accel_clip[idx], self.prev_accel_clip[idx] - 0.05, self.prev_accel_clip[idx] + 0.05)
@@ -219,12 +221,13 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
 
     # local mod (2026-12-09): the launch assist window (item 2 below) is
     # cleared whenever the planner resets, so a stale window can never
-    # survive a disengagement. The free-accel build-up state (item 6
+    # survive a disengagement. The free-accel build-up state (item 7
     # below) tracks the current output for the same reason. Both are
     # output-neutral outside the e2e block.
     if reset_state and self.CP.carFingerprint == "HONDA_NBOX_2G":
       self.launch_timer = 0.0
       self.stop_approach_shaper.reset()  # local mod (2026-12-09): stage-5 state never survives a reset
+      self.congestion_shaping.reset()  # local mod (2026-12-09): congestion-sync state never survives a reset
       self.free_accel_buildup.track(self.output_a_target)
 
     # local mod (2026-12-09): Mo-feel shaping of the e2e blend, N-BOX only.
@@ -294,7 +297,28 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
         if 0.5 <= gap_time <= 2.0 and -lead_one.vRel > 0.3:
           self.output_a_target = min(self.output_a_target, 0.2)
 
-      # 5) stop-approach shaping toward Mo's terminal profile
+      # 5) congestion sync shaping (CONGESTION-DESIGN.md): in the
+      # low-speed following regime the fork answered the lead's
+      # mid-band wobble at about twice Mo's measured gain; this
+      # stateful corridor around a slow trend of the command damps
+      # small deviations to 1/4 while real command steps pass with
+      # only a 0.1125 m/s^2 transient offset. The regime gate
+      # (v_ego <= 8.0 m/s) is speed-separated from the surge pool.
+      # The braking freeze (aLeadK < -0.4 latches a passthrough with
+      # the trend tracking the command, release above -0.3 after a
+      # 0.3 s dwell) keeps genuine-braking build-ups, cores and
+      # recoveries bit-identical - the first implementation's
+      # aLeadK <= -1.0-only exemption failed the G2 guard window on
+      # exactly those shoulders (CONGESTION-DESIGN.md section 9).
+      # While shouldStop stands, the stop logic owns the regime and
+      # the shaping stays frozen out. It runs before 6) on purpose:
+      # the terminal profile keeps the final say in the committed-
+      # stop regime, whose gate overlaps this one's.
+      self.output_a_target = self.congestion_shaping.update(self.output_a_target, self.dt,
+                                                            lead_one.status, v_ego, lead_one.dRel,
+                                                            lead_one.aLeadK, self.output_should_stop)
+
+      # 6) stop-approach shaping toward Mo's terminal profile
       # (STOP-APPROACH.md): in the committed-stop regime (lead stopped,
       # crawl speed, <= 12 m of travel left) the blend tapers to about
       # -0.2 while Mo holds a firm plateau (-0.57..-0.8), so the
@@ -309,14 +333,14 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
                                                               lead_one.status, lead_one.vRel,
                                                               lead_one.dRel, lead_one.aLeadK, self.fcw)
 
-      # 6) free-accel build-up (型2): with no lead and a real set-speed
+      # 7) free-accel build-up (型2): with no lead and a real set-speed
       # deficit, fit the command's rise to Mo's measured build-up
       # profile (one-pole lag, tau by speed - see FreeAccelBuildup in
       # e2e_longitudinal_shaping.py). The ceiling (step 1) is
       # untouched - this shapes the approach to the level, never the
-      # level. Its gate (no lead, positive command) and 5)'s gate
+      # level. Its gate (no lead, positive command) and 6)'s gate
       # (stopped lead, negative command) are mutually exclusive on
-      # every frame, so running last cannot interact with 5): while
+      # every frame, so running last cannot interact with 6): while
       # the gate is closed the state tracks the final command, so
       # engagement never starts from a stale value. Downward moves and
       # any lead/reset pass instantly.
