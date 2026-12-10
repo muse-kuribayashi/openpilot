@@ -24,7 +24,12 @@ from openpilot.common.realtime import Ratekeeper
 
 from openpilot.system.ui.sunnypilot.lib.application import GuiApplicationExt
 
-_DEFAULT_FPS = int(os.getenv("FPS", {'tizi': 20}.get(HARDWARE.get_device_type(), 60)))
+# N-BOX fork: mici renders at 30 fps instead of 60. The camera, model and driver
+# monitoring all publish at 20 Hz, so 60 fps redraws the same frame three times while
+# the UI (SCHED_FIFO 53) preempts plannerd/radard (51) on the same core for ~10 ms
+# every 16.7 ms. 30 fps halves that duty cycle and loses no information; all animation
+# filters derive dt from target_fps (tizi already runs this code at 20 fps upstream).
+_DEFAULT_FPS = int(os.getenv("FPS", {'tizi': 20, 'mici': 30}.get(HARDWARE.get_device_type(), 60)))
 FPS_LOG_INTERVAL = 5  # Seconds between logging FPS drops
 FPS_DROP_THRESHOLD = 0.9  # FPS drop threshold for triggering a warning
 FPS_CRITICAL_THRESHOLD = 0.5  # Critical threshold for triggering strict actions
@@ -223,6 +228,7 @@ class GuiApplication(GuiApplicationExt):
     self._ffmpeg_stop_event: threading.Event | None = None
     self._textures: dict[str, rl.Texture] = {}
     self._target_fps: int = _DEFAULT_FPS
+    self._vblank_control = False
     self._last_fps_log_time: float = time.monotonic()
     self._frame = 0
     self._window_close_requested = False
@@ -322,8 +328,8 @@ class GuiApplication(GuiApplicationExt):
         self._ffmpeg_thread.start()
 
       # four display runs slightly faster than 60 FPS, let it dictate rate so we don't drift and drop frames
-      vblank_control = HARDWARE.get_device_type() == 'mici'
-      rl.set_target_fps(0 if OFFSCREEN or vblank_control else fps)
+      self._vblank_control = HARDWARE.get_device_type() == 'mici'
+      rl.set_target_fps(0 if OFFSCREEN or self._vblank_control else fps)
 
       self._target_fps = fps
       self._set_styles()
@@ -664,6 +670,16 @@ class GuiApplication(GuiApplicationExt):
           self._draw_grid()
 
         rl.end_drawing()
+
+        # On mici raylib has no target fps (the display vblank dictates the rate), so a
+        # lower target_fps alone would not drop any frames. Pace explicitly, anchored to
+        # the swap we just blocked on: sleep out all but one vblank of the target period,
+        # so the next frame renders into the following vblank (2 vblanks per frame at
+        # 30 fps, ~20 ms of render budget vs ~10 ms measured). Anchoring to the swap
+        # cannot drift or beat against the display, and the sleep fully yields the core
+        # to plannerd/radard.
+        if self._vblank_control and not OFFSCREEN and self._target_fps < 60:
+          time.sleep(max(0.0, 1.0 / self._target_fps - 1.0 / 60.0 - 0.003))
 
         if RECORD:
           image = rl.load_image_from_texture(self._render_texture.texture)

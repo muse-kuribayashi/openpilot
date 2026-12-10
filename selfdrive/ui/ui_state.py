@@ -62,7 +62,6 @@ class UIState(UIStateSP):
         "carControl",
         "liveParameters",
         "testJoystick",
-        "rawAudioData",
       ] + self.sm_services_ext
     )
 
