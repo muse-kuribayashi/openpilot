@@ -15,14 +15,18 @@ def main():
   # carState/selfdriveStateSP are deliberately NOT subscribed: the only reader is the
   # disabled (`if False`) LKAS block below, carState sits at the msgq NUM_READERS=15
   # ceiling (2026-12-10 commIssue), and it woke this loop at 100 Hz for nothing.
-  sm = messaging.SubMaster(['rawAudioData', 'bookmarkButton'])
+  # rawAudioData is likewise NOT subscribed (2026-12-10): should_record_audio can only
+  # become True inside that same `if False` block, so the 20 Hz audio stream had no
+  # reader. The short-circuit `should_record_audio and ...` below never touches the
+  # unsubscribed service. Dashcam audio (loggerd RecordAudio) is a separate path.
+  sm = messaging.SubMaster(['bookmarkButton'])
   should_record_audio = False
   block_num = 0
   waiting_for_release = False
   early_stop_triggered = False
 
   while True:
-    sm.update()
+    sm.update(1000)  # poll returns immediately on a bookmark; only idle wakeups drop (10 Hz -> 1 Hz)
     should_send_bookmark = False
 
     # TODO: https://github.com/commaai/openpilot/issues/36015

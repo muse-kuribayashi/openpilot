@@ -9,7 +9,11 @@
 #include "system/hardware/hw.h"
 #include "system/loggerd/zstd_writer.h"
 
-constexpr int LOG_COMPRESSION_LEVEL = 10;
+// Muse Pilot (2026-12-10): level 5 instead of 10. Measured on route61 seg20:
+// rlog+qlog compression time ~51% of level 10, logs +4.9% (~+0.5% of a full
+// ~126 MB segment incl. video). zstd is lossless at any level, so log contents,
+// frequencies and video are unchanged; loggerd was 26.2% of a little core.
+constexpr int LOG_COMPRESSION_LEVEL = 5;
 
 typedef cereal::Sentinel::SentinelType SentinelType;
 
