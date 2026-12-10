@@ -119,6 +119,37 @@ RESCUE_EXIT_TIME = 0.4           # [s] closing evidence needed to exit
 RESCUE_DWELL_TIME = 1.5          # [s] minimum on-time (normal exits)
 RESCUE_COOLDOWN_TIME = 1.0       # [s] minimum off-time before re-entry
 RESCUE_FLICKER_TIME = 0.5        # [s] lead absence that only freezes state
+# Far-lead branch (2026-12-10 evening, routes 54/61 event replay): a
+# distant lead flickers in and out in 0.1-0.3 s bursts, so it can never
+# accumulate the 0.5 s departing evidence above; every reappearance
+# dropped the command to the model's coasting level (~+0.05) and the
+# eventual rescue then stepped it to the ceiling (~+0.30) in one frame
+# (route 54 dry, 19:54:37-43: +0.28 -> +0.06 on reappearance, then
+# +0.30 <-> -0.01 across flicker). At or beyond this gap the MPC - the
+# classic 3.0 s follow planner, which sees the same lead - is adopted
+# at once instead, provided the lead is not closing hard or braking.
+# The 0.55 adoption cap, e2e ceiling, closing gain and the build-up
+# lag (now shared with the lead rescue, see longitudinal_planner)
+# still bound and soften the result; genuine braking (aLeadK <= -1.0)
+# and hard closing (vRel <= -1.0) exit immediately exactly as before.
+# Hysteresis: while the gap stays at/above the exit level, ordinary
+# vRel <= 0 evidence does not exit (flicker noise around vRel 0 is
+# what caused the cycling); inside it the original exit applies.
+RESCUE_FAR_MIN_SPEED = 8.0       # [m/s] congestion regime untouched
+RESCUE_FAR_GAP_TIME = 3.5        # [s] immediate-entry gap (dRel / v_ego)
+RESCUE_FAR_EXIT_GAP_TIME = 3.2   # [s] above this, no ordinary vRel exit
+RESCUE_FAR_VREL_MIN = -0.5       # [m/s] entry requires no real closing
+RESCUE_FAR_VREL_HARD_CLOSE = -2.5  # [m/s] hard-closing exit while far: a
+                                 # -1.0..-1.7 vRel noise spike at 60-90 m
+                                 # (route 61, e.g. 18:40:36 d=79 m) is not
+                                 # an emergency - the closing gain already
+                                 # pulls the command down 0.173/ (m/s) - but
+                                 # the instant -1.0 exit stepped the command
+                                 # +0.48 -> -0.08 in one frame, the measured
+                                 # 'kills the gained speed' edge. Genuine
+                                 # braking (aLeadK <= -1.0) still exits at
+                                 # once at any gap; inside the far gap the
+                                 # original -1.0 applies unchanged.
 _TIME_EPS = 1e-9                 # [s] float-accumulation tolerance on the
                                  # time thresholds (0.05 s cycles sum to
                                  # 0.49999... for a nominal 0.5 s)
@@ -192,17 +223,19 @@ class BlendRescueGate:
         self._dwell_t = 0.0
       return True
     self._absent_t = 0.0
+    far = v_ego >= RESCUE_FAR_MIN_SPEED and d_rel / max(v_ego, 1.0) >= RESCUE_FAR_GAP_TIME
+    far_hold = v_ego >= RESCUE_FAR_MIN_SPEED and d_rel / max(v_ego, 1.0) >= RESCUE_FAR_EXIT_GAP_TIME
 
     if self._active:
       # Safety exits ignore the dwell: genuine lead braking and hard
       # closing hand control back to the blend immediately.
-      if a_lead_k <= RESCUE_ALEAD_BRAKE or v_rel <= RESCUE_VREL_HARD_CLOSE:
+      if a_lead_k <= RESCUE_ALEAD_BRAKE or v_rel <= (RESCUE_FAR_VREL_HARD_CLOSE if far_hold else RESCUE_VREL_HARD_CLOSE):
         self._active = False
         self._exit_t = 0.0
         self._cooldown_t = RESCUE_COOLDOWN_TIME
         return False
       self._dwell_t += dt
-      if v_rel <= RESCUE_VREL_CLOSE:
+      if v_rel <= RESCUE_VREL_CLOSE and not far_hold:
         self._exit_t += dt
       else:
         self._exit_t = 0.0
@@ -211,6 +244,17 @@ class BlendRescueGate:
         self._exit_t = 0.0
         self._cooldown_t = RESCUE_COOLDOWN_TIME
         return False
+      return True
+
+    if far and v_rel >= RESCUE_FAR_VREL_MIN and a_lead_k >= RESCUE_ALEAD_ENTER_MIN:
+      # Far lead: enter at once (flicker bursts cannot accumulate the
+      # sustained evidence below, and a cooldown would only re-create
+      # the hesitate-then-step cycle). Safety exits above still apply
+      # from the next frame on.
+      self._active = True
+      self._dwell_t = 0.0
+      self._exit_t = 0.0
+      self._cooldown_t = 0.0
       return True
 
     # Inactive with a lead: re-entry is blocked during the cooldown,

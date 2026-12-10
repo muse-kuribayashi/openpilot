@@ -204,10 +204,12 @@ class TestBlendRescueGateEntry(unittest.TestCase):
     self.assertTrue(all(not o for o in step(g, 200, v_rel=-3.0)))
 
   def test_opening_below_depart_threshold_never_rescues(self):
-    # v_rel in the hysteresis band (0, +0.5) is not entry evidence,
-    # however long it lasts and however large the gap error is
+    # v_rel in the hysteresis band (0, +0.5) is not entry evidence
+    # inside the far-lead gap, however long it lasts (2026-12-10:
+    # beyond 3.5 s the far branch enters at once, see
+    # TestBlendRescueGateFarLead)
     g = BlendRescueGate()
-    self.assertTrue(all(not o for o in step(g, 200, v_rel=0.49, d_rel=200.0)))
+    self.assertTrue(all(not o for o in step(g, 200, v_rel=0.49, d_rel=60.0)))
 
   def test_departing_opens_after_enter_time(self):
     open_gate(self, BlendRescueGate())
@@ -322,6 +324,37 @@ class TestBlendRescueGateFlicker(unittest.TestCase):
     g.reset()
     out = step(g, 9, v_rel=0.8)
     self.assertTrue(all(not o for o in out))
+
+
+
+class TestBlendRescueGateFarLead(unittest.TestCase):
+  def test_far_lead_enters_at_once(self):
+    # 100 m at 20 m/s = 5.0 s gap, lead not closing: no sustained
+    # evidence needed (flicker bursts could never accumulate it)
+    g = BlendRescueGate()
+    self.assertTrue(g.update(True, 0.2, 100.0, 20.0, 0.0, DT))
+
+  def test_far_closing_or_braking_never_enters(self):
+    g = BlendRescueGate()
+    self.assertFalse(g.update(True, -0.6, 100.0, 20.0, 0.0, DT))
+    self.assertFalse(g.update(True, 0.2, 100.0, 20.0, -0.8, DT))
+
+  def test_far_branch_speed_separated_from_congestion(self):
+    g = BlendRescueGate()
+    self.assertFalse(g.update(True, 0.2, 35.0, 7.0, 0.0, DT))
+
+  def test_far_hold_and_safety_exits(self):
+    g = BlendRescueGate()
+    self.assertTrue(g.update(True, 0.2, 100.0, 20.0, 0.0, DT))
+    # v_rel noise at/below 0 does not exit while the gap stays far
+    self.assertTrue(all(step(g, 100, v_rel=-0.2, d_rel=100.0, v_ego=20.0)))
+    # genuine braking still exits immediately
+    self.assertFalse(g.update(True, 0.2, 100.0, 20.0, -1.5, DT))
+    g2 = BlendRescueGate()
+    self.assertTrue(g2.update(True, 0.2, 100.0, 20.0, 0.0, DT))
+    # far vRel noise spike does not exit; real hard closing does
+    self.assertTrue(g2.update(True, -1.5, 100.0, 20.0, 0.0, DT))
+    self.assertFalse(g2.update(True, -2.6, 100.0, 20.0, 0.0, DT))
 
 
 class TestLeadRescueCap(unittest.TestCase):

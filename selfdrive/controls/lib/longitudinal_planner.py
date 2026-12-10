@@ -82,9 +82,6 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.free_accel_buildup = FreeAccelBuildup()  # e2e free-accel build-up lag (N-BOX only, see update())
     self.congestion_shaping = CongestionSyncShaping()  # local mod (2026-12-09): e2e congestion-sync state, N-BOX only use
     self.rescue_gate = BlendRescueGate()  # local mod (2026-12-09): e2e blend-rescue gate state, N-BOX only use
-    self.congestion_shaping_shadow = CongestionSyncShaping()  # local mod (2026-12-09): shadow of stage 5 for the free-accel track (G1-BUILD.md section 11)
-    self.brake_onset_shaper_shadow = BrakeOnsetShaper()  # local mod (2026-12-09): shadow of stage 6 for the free-accel track (G1-BUILD.md section 11)
-    self.stop_approach_shaper_shadow = StopApproachShaper()  # local mod (2026-12-09): shadow of stage 7 for the free-accel track (G1-BUILD.md section 11)
     self.brake_onset_shaper = BrakeOnsetShaper()  # local mod (2026-12-09): e2e brake-onset state, N-BOX only use
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
@@ -304,6 +301,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
 
+    lead_rescue = False  # local mod (2026-12-10): lead-present rescue this cycle (stage 8)
     if self.is_e2e(sm):
       # local mod (2026-12-09): blend rescue, N-BOX only (G1 diagnosis
       # candidate 2 - see e2e_longitudinal_shaping.py). The model plans
@@ -324,6 +322,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
         rescue = self.rescue_gate.update(lead_one.status, lead_one.vRel, lead_one.dRel,
                                          v_ego, lead_one.aLeadK, self.dt)
         if rescue and not reset_state:
+          lead_rescue = bool(lead_one.status)
           if lead_one.status:
             output_a_target = min(output_a_target_mpc, LEAD_RESCUE_ACCEL_CAP)
           else:
@@ -342,9 +341,6 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.stop_approach_shaper.reset()  # local mod (2026-12-09): no stage-5 state while e2e is inactive
       self.congestion_shaping.reset()  # local mod (2026-12-09): no congestion-sync state while e2e is inactive
       self.brake_onset_shaper.reset()  # local mod (2026-12-09): no brake-onset state while e2e is inactive
-      self.congestion_shaping_shadow.reset()
-      self.brake_onset_shaper_shadow.reset()
-      self.stop_approach_shaper_shadow.reset()
 
     for idx in range(2):
       accel_clip[idx] = np.clip(accel_clip[idx], self.prev_accel_clip[idx] - 0.05, self.prev_accel_clip[idx] + 0.05)
@@ -361,9 +357,6 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.stop_approach_shaper.reset()  # local mod (2026-12-09): stage-5 state never survives a reset
       self.congestion_shaping.reset()  # local mod (2026-12-09): congestion-sync state never survives a reset
       self.brake_onset_shaper.reset()  # local mod (2026-12-09): brake-onset state never survives a reset
-      self.congestion_shaping_shadow.reset()
-      self.brake_onset_shaper_shadow.reset()
-      self.stop_approach_shaper_shadow.reset()
       self.free_accel_buildup.track(self.output_a_target)
 
     # local mod (2026-12-09): Mo-feel shaping of the e2e blend, N-BOX only.
@@ -382,16 +375,6 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.output_a_target = self._shape_e2e_stages_1_to_6(self.output_a_target, output_a_target_e2e,
                                                            lead_one, v_ego, self.congestion_shaping,
                                                            self.brake_onset_shaper, traj_min)
-      cmd_after_6 = self.output_a_target
-
-      # Shadow chain for the stage-8 track (G1-BUILD.md section 11):
-      # identical stages 1)-6) driven by the no-rescue blend, stepped
-      # in lockstep so the build-up's tracked state is blend-invariant.
-      shadow_after_6 = self._shape_e2e_stages_1_to_6(np.clip(min(output_a_target_e2e, output_a_target_mpc),
-                                                             accel_clip[0], accel_clip[1]),
-                                                     output_a_target_e2e, lead_one, v_ego,
-                                                     self.congestion_shaping_shadow,
-                                                     self.brake_onset_shaper_shadow, traj_min)
 
       # 7) stop-approach shaping toward Mo's terminal profile
       # (STOP-APPROACH.md): in the committed-stop regime (lead stopped,
@@ -407,16 +390,6 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       self.output_a_target = self.stop_approach_shaper.update(self.output_a_target, v_ego,
                                                               lead_one.status, lead_one.vRel,
                                                               lead_one.dRel, lead_one.aLeadK, self.fcw)
-
-      # Shadow stage 7: on lead frames it consumes the shadow chain's
-      # stage-6 output; on no-lead frames the real stage-6 output, so
-      # its braking lockout evolves exactly like the real one's. (On
-      # no-lead frames the real and shadow stage 1)-4) inputs coincide
-      # and stage 5) passes through, but stage 6) may shape a no-lead
-      # onset, so the real input is the faithful one there.)
-      shadow_a_target = self.stop_approach_shaper_shadow.update(shadow_after_6 if lead_one.status else cmd_after_6,
-                                                                v_ego, lead_one.status, lead_one.vRel,
-                                                                lead_one.dRel, lead_one.aLeadK, self.fcw)
 
       # 8) free-accel build-up (型2): with no lead and a real set-speed
       # deficit, fit the command's rise to Mo's measured build-up
@@ -436,12 +409,19 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       # blend, so the tracked state - and therefore every no-lead
       # rise - is identical with and without the rescue; in the
       # subset configuration the shadow chain IS the real chain.
-      if (not lead_one.status and self.output_a_target > 0.0 and v_ego >= 2.0
-          and not self.output_should_stop
-          and v_cruise - v_ego >= 0.5):
+      # local mod (2026-12-10): the same one-pole build-up also softens
+      # a lead-present rescue rise (it previously stepped to the
+      # ceiling in one frame - measured jerk ~1.2 m/s^3 class on
+      # 2026-12-10, 0 -> +0.32..+0.44 in 0.3 s), and while the gate is
+      # closed the state tracks the ACTUAL final command, not the
+      # no-rescue shadow chain (removed): tracking the shadow made
+      # every lead dropout collapse the command to the shadow's
+      # coasting level and every reappearance step it back. Downward
+      # moves still pass instantly, so braking is never delayed.
+      if ((not lead_one.status and v_ego >= 2.0 and v_cruise - v_ego >= 0.5)
+          or (lead_rescue and v_ego >= 3.0)) \
+          and self.output_a_target > 0.0 and not self.output_should_stop:
         self.output_a_target = self.free_accel_buildup.update(self.output_a_target, v_ego, self.dt)
-      elif lead_one.status:
-        self.free_accel_buildup.track(shadow_a_target)
       else:
         self.free_accel_buildup.track(self.output_a_target)
 
