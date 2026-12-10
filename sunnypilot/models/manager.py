@@ -301,6 +301,7 @@ class ModelManagerSP:
     if self.params.get("ModelManager_ClearCache"):
       self.clear_model_cache()
       self.params.remove("ModelManager_ClearCache")
+      self._bundles_refreshed_at = None  # cached statuses still say "downloaded": re-parse next cycle
       changed = True
 
     if changed or self._status_reported_at is None or now - self._status_reported_at >= _STATUS_HEARTBEAT_S:
