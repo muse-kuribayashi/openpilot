@@ -133,9 +133,26 @@ CENTRE_STD_MAX = 0.18        # [m] centre EW std above this disables the pull (E
 CENTRE_STD_REENABLE = 0.15   # [m] centre EW std below this re-enables it (normal driving: <= 0.14)
 PULL_ENV_IN_TAU = 10.0       # [s] pull envelope ramp-in
 PULL_ENV_OUT_TAU = 2.0       # [s] pull envelope ramp-out
-PULL_MIN_SPEED = 80.0 / 3.6  # [m/s] the pull acts only at/above this speed (highway band)
+PULL_MIN_SPEED = 60.0 / 3.6  # [m/s] the pull acts only at/above this speed (highway band)
 PULL_SLEW = 2.5e-4           # [1/m/s] slew-rate limit of the applied pull bias while active
 PULL_SLEW_OUT = 1.0e-3       # [1/m/s] faster unwind while the gate is closed (see e2e_pull_update)
+# 2026-12-10 route 61/54 evidence: the round-4 pull above was exactly 0.0
+# over the whole 18:43-18:54 highway window (v>=80 km/h only, centre-std
+# gate tripped by ordinary curve transitions, two tau=4 s poles). The
+# dangerous 18:48:41-18:50:30 oscillation (8.4 s, latOff RMS 0.378 m,
+# +0.92/-0.76 m, lane probs median 0.96) was the model command itself
+# not centring; steering tracked it (best lag 0.1 s). Replacement is a
+# small-authority PD on the same dev, capped at 1/16 of the old pull's
+# curvature cap: sign verified from logs (y+ = right, dev>0 = path right
+# of centre, so the correction is negative curvature).
+PULL_PD_TAU = 1.2            # [s] one-pole on dev
+PULL_PD_RATE_TAU = 0.8       # [s] one-pole on dev rate
+PULL_PD_DEADBAND = 0.10      # [m]
+PULL_PD_KP = 2.0e-4          # [1/m per m]
+PULL_PD_KD = 4.0e-4          # [1/m per m/s]
+PULL_PD_CAP = 1.5e-4         # [1/m] hard authority cap (old pull: 2.4e-3)
+PULL_PD_ENV_IN_TAU = 2.0     # [s]
+PULL_PD_ENV_OUT_TAU = 0.7    # [s]
 
 
 def initial_state():
@@ -190,75 +207,43 @@ def path_deviation_and_guard(model_v2, lat_active, standstill, v_ego):
 
 
 def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt):
-  """One step of the band-limited centre-pull (round 4). Pure function,
-  also used standalone by the offline counterfactual harness.
-
-  pull_state = (lp1, lp2, env, centre_mean, centre_var, centre_stable,
-                bias_out)
-  dev: path - perceived centre at the lookahead [m] (NaN if unusable)
-  centre: perceived centre at the lookahead [m] (NaN if unusable)
-  pull_ok: the pull's gate - the lane guard from
-    path_deviation_and_guard AND v >= PULL_MIN_SPEED, composed by the
-    caller (the damping's guard semantics stay untouched)
-  frozen_eff: driver steering / lane change, or the settle after them
-  fade: curvature fade in [0, 1] from the damping path
-  Returns (new_pull_state, bias) with bias the curvature offset [1/m]
-  to add to the (damped) desired curvature."""
-  lp1, lp2, env, c_mean, c_var, stable, out = pull_state
-
-  # Centre stability: exponentially-weighted mean/variance of the
-  # perceived centre. Updated whenever the centre is finite; a re-draw
-  # (Ebina signature) spikes the std within seconds. The gate latches
-  # with hysteresis so a borderline centre cannot chatter it.
+  """Small-authority PD centre-pull (2026-12-10, see PULL_PD_* notes).
+  pull_state = (dev_filt, rate_filt, env, centre_mean, centre_var,
+                stable, bias_out); the centre statistics are kept for
+  state-shape compatibility but no longer gate the pull - the std gate
+  tripped on ordinary curve transitions and made the round-4 pull
+  exactly inert on route 61. Lane probability / width guarding is in
+  pull_ok (path_deviation_and_guard), driver/lane-change freezes cut
+  the bias immediately, and the curvature fade removes authority in
+  tight curves. Returns (new_pull_state, bias [1/m])."""
+  ef, rf, env, c_mean, c_var, stable, out = pull_state
   if math.isfinite(centre):
     a_s = 1.0 - math.exp(-dt / CENTRE_STAB_TAU)
     delta = centre - c_mean
     c_mean += a_s * delta
     c_var = (1.0 - a_s) * (c_var + a_s * delta * delta)
-    c_std = math.sqrt(max(c_var, 0.0))
-    if c_std > CENTRE_STD_MAX:
-      stable = False
-    elif c_std < CENTRE_STD_REENABLE:
-      stable = True
-  else:
-    stable = False
-
-  active = pull_ok and stable and not frozen_eff
-
-  # Learning: two cascaded one-poles on dev, at a rate scaled by the
-  # curvature fade, only while active. Otherwise the poles hold.
-  if active and fade > 0.0 and math.isfinite(dev):
-    a_p = 1.0 - math.exp(-dt * fade / PULL_TAU)
-    lp1 += (dev - lp1) * a_p
-    lp2 += (lp1 - lp2) * a_p
-
-  # Envelope: ramps in slowly while active, out faster when not; a
-  # freeze zeroes it so the re-engagement after the settle is gradual.
+    stable = math.sqrt(max(c_var, 0.0)) <= CENTRE_STD_MAX
+  active = pull_ok and not frozen_eff and math.isfinite(dev)
   if frozen_eff:
     env = 0.0
-  else:
-    tau_env = PULL_ENV_IN_TAU if active else PULL_ENV_OUT_TAU
-    env += ((1.0 if active else 0.0) - env) * (1.0 - math.exp(-dt / tau_env))
-
-  # Applied bias: the deadbanded, capped correction, tracked through
-  # a slew-rate limit. It is cut immediately - no slew - when the
-  # envelope is gone (freeze) or when the centre is unstable: an
-  # Ebina-type re-draw never inherits a stale correction while its
-  # centre cannot be trusted. While the gate is closed the output
-  # unwinds at the faster PULL_SLEW_OUT: on tonight's route a slow
-  # tail below the speed floor (bias built at >= 80 km/h decaying
-  # through 69-80 km/h) was the only source of added reversal-proxy
-  # counts in the city/suburban target band, and a gate that flickers
-  # should sag the authority, not hold it.
-  if env <= 0.0 or not stable:
+    rf = 0.0
+    if math.isfinite(dev):
+      ef = dev
     out = 0.0
+    return (ef, rf, env, c_mean, c_var, stable, out), out
+  if active:
+    prev = ef
+    ef += (dev - ef) * (1.0 - math.exp(-dt / PULL_PD_TAU))
+    rate = (ef - prev) / dt if dt > 0 else 0.0
+    rf += (rate - rf) * (1.0 - math.exp(-dt / PULL_PD_RATE_TAU))
+    env += (1.0 - env) * (1.0 - math.exp(-dt / PULL_PD_ENV_IN_TAU))
   else:
-    excess = math.copysign(max(0.0, abs(lp2) - PULL_DEADBAND), lp2)
-    corr = min(max(excess, -PULL_CAP), PULL_CAP)
-    target = -corr * (2.0 / (PULL_LOOKAHEAD * PULL_LOOKAHEAD)) * fade * env
-    step = (PULL_SLEW if active else PULL_SLEW_OUT) * dt
-    out += min(max(target - out, -step), step)
-  return (lp1, lp2, env, c_mean, c_var, stable, out), out
+    env += (0.0 - env) * (1.0 - math.exp(-dt / PULL_PD_ENV_OUT_TAU))
+    rf += (0.0 - rf) * (1.0 - math.exp(-dt / PULL_PD_ENV_OUT_TAU))
+  excess = math.copysign(max(0.0, abs(ef) - PULL_PD_DEADBAND), ef)
+  out = -(PULL_PD_KP * excess + PULL_PD_KD * rf) * fade * env
+  out = min(max(out, -PULL_PD_CAP), PULL_PD_CAP)
+  return (ef, rf, env, c_mean, c_var, stable, out), out
 
 
 def e2e_lateral_update(state, kappa_in, dev, centre, pull_ok, frozen, dt):
