@@ -112,7 +112,13 @@ class SegmentWriter:
 
 def main():
   params = Params()
-  sm = messaging.SubMaster(['carState', 'gpsLocationExternal'])
+  # NOTE (2026-12-10 commIssue): never subscribe to carState here. msgq
+  # queues hold at most NUM_READERS=15 readers and carState already has
+  # exactly 15 onroad readers; a 16th makes msgq evict ALL readers on
+  # every reconnect cycle, starving loggerd and every downstream daemon
+  # (see COMMISSUE-ROOTCAUSE-20261210.md). Ego speed comes from livePose
+  # instead (6 readers; velocityDevice.x within ~0.2 m/s median of vEgo).
+  sm = messaging.SubMaster(['livePose', 'gpsLocationExternal'])
   writer = SegmentWriter()
   judge = SignalJudge()
   vipc = None
@@ -137,7 +143,7 @@ def main():
     if sm.alive['gpsLocationExternal'] and sm['gpsLocationExternal'].hasFix:
       lat = sm['gpsLocationExternal'].latitude
       lon = sm['gpsLocationExternal'].longitude
-    v_ego = sm['carState'].vEgo if sm.alive['carState'] else None
+    v_ego = max(0.0, sm['livePose'].velocityDevice.x) if sm.alive['livePose'] and sm.valid['livePose'] else None
 
     gated = (not disabled and lat is not None and v_ego is not None and v_ego < MAX_SPEED)
     cluster_id, dist_m = (None, None)
