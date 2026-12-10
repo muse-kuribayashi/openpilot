@@ -209,10 +209,54 @@ def _procs() -> list[ProcStat]:
   return stats
 
 
+# Most of /proc is idle kernel threads (494 of 586 entries in a 2026-12-10
+# onroad procLog), and serializing + logging all of them at 0.5 Hz is the
+# bulk of procLog. Keep the message rate, cpuTimes, mem and every userspace
+# process untouched, and thin only kernel threads:
+#   - a full snapshot on the first cycle and every _KERNEL_FULL_EVERY cycles
+#     (60 s), so cumulative CPU of every kernel thread stays in the log
+#   - in between, kernel threads that are always relevant to latency/memory
+#     analysis, plus any kernel thread that is new, burned CPU since the last
+#     cycle, or is running / in uninterruptible sleep right now
+# An idle kernel thread carries no information beyond its cumulative ticks,
+# which the full snapshots preserve; one that starts consuming CPU (kworker,
+# irq/*, driver threads) reappears in the very next message. If kthreadd is
+# not pid 2 (not the case on device), nothing is classified as kernel and
+# the old behaviour is kept.
+_KERNEL_FULL_EVERY = 30  # cycles; 60 s at 0.5 Hz
+_KERNEL_ALWAYS = ('kthreadd', 'kswapd', 'kcompactd', 'khugepaged', 'ksmd', 'oom_reaper',
+                  'ksoftirqd/', 'migration/', 'watchdog/', 'cpuhp/', 'idle_inject/',
+                  'rcu_', 'rcu/', 'rcuos/', 'rcuop/', 'writeback', 'kblockd', 'kthrotld',
+                  'jbd2/', 'mmcqd/', 'kdevtmpfs')
+_proc_cycle = 0
+_kernel_prev: dict[int, tuple[int, int]] = {}  # pid -> (starttime, utime + stime)
+
+
+def _thin_kernel_threads(procs: list[ProcStat]) -> list[ProcStat]:
+  global _proc_cycle, _kernel_prev
+  full = _proc_cycle % _KERNEL_FULL_EVERY == 0
+  _proc_cycle += 1
+
+  kept: list[ProcStat] = []
+  current: dict[int, tuple[int, int]] = {}
+  for r in procs:
+    if r['pid'] != 2 and r['ppid'] != 2:  # not kthreadd or its child: userspace
+      kept.append(r)
+      continue
+    ticks = r['utime'] + r['stime']
+    current[r['pid']] = (r['starttime'], ticks)
+    prev = _kernel_prev.get(r['pid'])
+    if (full or prev is None or prev[0] != r['starttime'] or ticks != prev[1]
+        or r['state'] in ('R', 'D') or r['name'].startswith(_KERNEL_ALWAYS)):
+      kept.append(r)
+  _kernel_prev = current
+  return kept
+
+
 def build_proc_log_message(msg) -> None:
   pl = msg.procLog
 
-  procs = _procs()
+  procs = _thin_kernel_threads(_procs())
   l = pl.init('procs', len(procs))
   for i, r in enumerate(procs):
     proc = l[i]
