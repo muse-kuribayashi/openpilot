@@ -195,12 +195,14 @@ def triangulate(pts: np.ndarray) -> list[tuple[float, float]]:
   if len(pts) % 2 != 0:
     pts = pts[:-1]
 
-  tri_strip = []
-  for i in range(len(pts) // 2):
-    tri_strip.append(pts[i])
-    tri_strip.append(pts[-i - 1])
+  # Same interleaving as a Python append loop, vectorized: this runs for every
+  # polygon every frame (lanes/edges/path/torque bar)
+  n = len(pts) // 2
+  tri_strip = np.empty((2 * n, 2), dtype=pts.dtype)
+  tri_strip[0::2] = pts[:n]
+  tri_strip[1::2] = pts[:n - 1:-1] if n else pts[:0]
 
-  return cast(list, np.array(tri_strip).tolist())
+  return cast(list, tri_strip.tolist())
 
 
 def draw_polygon(origin_rect: rl.Rectangle, points: np.ndarray,

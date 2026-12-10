@@ -16,7 +16,10 @@ from openpilot.system.hardware import HARDWARE, PC
 from openpilot.selfdrive.ui.sunnypilot.ui_state import UIStateSP, DeviceSP
 
 BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
-PARAM_UPDATE_TIME = 1 / 5.0
+# ~40 param reads + 2 capnp parses per refresh, on a Python thread that holds the GIL
+# against the render thread. Settings screens call update_params() directly on change,
+# so 1 Hz background refresh loses no responsiveness.
+PARAM_UPDATE_TIME = 1.0
 
 
 class UIStatus(Enum):
@@ -54,7 +57,6 @@ class UIState(UIStateSP):
         "driverStateV2",
         "roadCameraState",
         "wideRoadCameraState",
-        "managerState",
         "selfdriveState",
         "longitudinalPlan",
         "gpsLocationExternal",

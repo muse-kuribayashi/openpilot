@@ -293,7 +293,10 @@ class AugmentedRoadView(CameraView):
       int(self._content_rect.width),
       int(self._content_rect.height),
       self.stream_type,
-      round(ui_state.sm['carState'].vEgo, 1),
+      # zoom is constant for the wide cam and saturates outside 10-30 m/s for the road
+      # cam (see below); keying on raw vEgo busted the cache (and re-projected the model
+      # overlay) on every 0.1 m/s wobble in city/highway driving for an identical matrix
+      0.0 if self.stream_type == WIDE_CAM else round(float(np.clip(ui_state.sm['carState'].vEgo, 10, 30)), 1),
     )
 
     if cache_key == self._matrix_cache_key and self._cached_matrix is not None:

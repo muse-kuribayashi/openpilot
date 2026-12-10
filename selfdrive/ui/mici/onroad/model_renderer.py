@@ -79,6 +79,7 @@ class ModelRenderer(Widget, ModelRendererSP):
     # 3x3 car space -> rect-origin space (draw methods add rect.x/y)
     self._car_space_transform = np.zeros((3, 3), dtype=np.float32)
     self._transform_dirty = True
+    self._raw_stale = False
     self._clip_region = None
 
     self._counter = -1
@@ -114,6 +115,17 @@ class ModelRenderer(Widget, ModelRendererSP):
         sm.recv_frame["modelV2"] < ui_state.started_frame):
       return
 
+    if sm.updated['carParams']:
+      self._longitudinal_control = sm['carParams'].openpilotLongitudinalControl
+
+    # Lane lines/path are not drawn while disengaged (see below), so don't re-project
+    # 7 polygons + the experimental gradient for a picture nobody sees. Mark stale so
+    # the first engaged frame rebuilds from the latest model message.
+    if ui_state.status == UIStatus.DISENGAGED:
+      self._transform_dirty = True
+      self._raw_stale = True
+      return
+
     # Set up clipping region
     self._clip_region = rl.Rectangle(
       rect.x - CLIP_MARGIN, rect.y - CLIP_MARGIN, rect.width + 2 * CLIP_MARGIN, rect.height + 2 * CLIP_MARGIN
@@ -125,19 +137,20 @@ class ModelRenderer(Widget, ModelRendererSP):
     live_calib = sm['liveCalibration']
     self._path_offset_z = live_calib.height[0] if live_calib.height else HEIGHT_INIT[0]
 
-    if sm.updated['carParams']:
-      self._longitudinal_control = sm['carParams'].openpilotLongitudinalControl
-
     model = sm['modelV2']
     radar_state = sm['radarState'] if sm.valid['radarState'] else None
     lead_one = radar_state.leadOne if radar_state else None
     render_lead_indicator = self._longitudinal_control and radar_state is not None
 
-    # Update model data when needed
+    # Update model data when needed. radarState alone does not trigger this: it is 20 Hz
+    # but unsynchronised with modelV2, so the union fired on ~90% of 30 fps frames, while
+    # radar only truncates the path at the lead (the chevron draw below is disabled).
+    # The latest radar message is picked up at the next model update, <=50 ms later.
     model_updated = sm.updated['modelV2']
-    if model_updated or sm.updated['radarState'] or self._transform_dirty:
-      if model_updated:
+    if model_updated or self._transform_dirty:
+      if model_updated or self._raw_stale:
         self._update_raw_points(model)
+        self._raw_stale = False
 
       path_x_array = self._path.raw_points[:, 0]
       if path_x_array.size == 0:
