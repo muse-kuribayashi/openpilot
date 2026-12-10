@@ -163,7 +163,9 @@ procs = [
   PythonProcess("joystick", "tools.joystick.joystick_control", and_(joystick, iscar)),
 
   # sunnylink <3
-  DaemonProcess("manage_sunnylinkd", "sunnypilot.sunnylink.athena.manage_sunnylinkd", "SunnylinkdPid"),
+  # N-BOX: SunnylinkEnabled=0 on this car, yet the daemon pair sat resident
+  # (~61 MB PSS, route 61). statsd_sp/backup are already gated off by the same param.
+  DaemonProcess("manage_sunnylinkd", "sunnypilot.sunnylink.athena.manage_sunnylinkd", "SunnylinkdPid", enabled=False),
   PythonProcess("sunnylink_registration_manager", "sunnypilot.sunnylink.registration_manager", sunnylink_need_register_shim),
   PythonProcess("statsd_sp", "sunnypilot.sunnylink.statsd", and_(always_run, sunnylink_ready_shim)),
 ]
@@ -177,12 +179,20 @@ procs += [
   # Backup
   PythonProcess("backup_manager", "sunnypilot.sunnylink.backups.manager", and_(only_offroad, sunnylink_ready_shim)),
 
-  # mapd
-  NativeProcess("mapd", Paths.mapd_root(), ["bash", "-c", f"{MAPD_PATH} > /dev/null 2>&1"], mapd_ready),
-  PythonProcess("mapd_manager", "sunnypilot.mapd.mapd_manager", always_run),
+  # N-BOX (Japan): the whole OSM map chain is dead weight here, so it does not run.
+  # Route 61 (2026-12-10): locationd_llk 13.1% of a core (SCHED_FIFO 5, no affinity) +
+  # mapd 1.7% / 68 MB PSS + mapd_manager 0.4%, while every one of 4125 liveMapDataSP
+  # samples had speedLimitValid=False, speedLimit=0 and an empty roadName
+  # (OsmDownloadedDate=0, SmartCruiseControlMap=0, RoadNameToggle=0; the planner's
+  # speed-limit source was only ever "car" or "none"). locationd_llk's liveLocationKalman
+  # has no consumer other than mapd_manager, and plannerd already treats liveMapDataSP
+  # as ignore_alive/ignore_avg_freq/ignore_valid, so its absence reads as the same
+  # all-zero invalid data. Re-enable all three together if OSM data is ever downloaded.
+  NativeProcess("mapd", Paths.mapd_root(), ["bash", "-c", f"{MAPD_PATH} > /dev/null 2>&1"], mapd_ready, enabled=False),
+  PythonProcess("mapd_manager", "sunnypilot.mapd.mapd_manager", always_run, enabled=False),
 
   # locationd
-  NativeProcess("locationd_llk", "sunnypilot/selfdrive/locationd", ["./locationd"], only_onroad),
+  NativeProcess("locationd_llk", "sunnypilot/selfdrive/locationd", ["./locationd"], only_onroad, enabled=False),
 ]
 
 if os.path.exists("./github_runner.sh"):

@@ -251,7 +251,11 @@ class SmartCruiseControlMap:
     self.v_cruise = v_cruise
 
     self.update_params()
-    self.update_calculations()
+    # Disabled (SmartCruiseControlMap=0): skip the 20 Hz mem-param reads and path scan
+    # inside plannerd. The state machine cannot leave "disabled" while not enabled, so
+    # outputs are unchanged; calculations resume the frame the param turns on.
+    if self.enabled:
+      self.update_calculations()
 
     self.is_enabled, self.is_active = self._update_state_machine()
 
