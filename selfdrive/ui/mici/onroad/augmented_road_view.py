@@ -13,7 +13,6 @@ from openpilot.selfdrive.ui.mici.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.mici.onroad.confidence_ball import ConfidenceBall
 from openpilot.selfdrive.ui.mici.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import FontWeight, gui_app, MousePos, MouseEvent
-from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets.label import UnifiedLabel
 from openpilot.system.ui.widgets import Widget
 from openpilot.common.filter_simple import BounceFilter
@@ -70,23 +69,6 @@ EDGE_GLOW_AMBER_MID = (255, 166, 44)
 EDGE_GLOW_AMBER_DEEP = (255, 108, 8)
 
 
-# Lead vehicle speed chip (fork feature): shown at the top-right of the camera area
-# only while radarState.leadOne is tracked. vLead was verified against vEgo + vRel in
-# the 2026-12-03 logs (median difference 0.002 m/s), so it is used directly.
-LEAD_SPEED_NUM_SIZE = 58
-LEAD_SPEED_UNIT_SIZE = 28
-LEAD_SPEED_MARGIN = 22  # px from the content rect's top-right corner
-LEAD_SPEED_BG = rl.Color(8, 10, 14, 150)
-LEAD_SPEED_BORDER = rl.Color(255, 255, 255, 36)
-LEAD_SPEED_UNIT_COLOR = rl.Color(255, 255, 255, 190)
-# Display smoothing for the chip: the raw radar vLead jitters by a few km/h from frame
-# to frame, which made the number hard to read (Mo, 2026-12-04). The displayed value is
-# exponentially smoothed, refreshed as text at most every UPDATE_INTERVAL, and rounded
-# to whole km/h. A brief loss of the lead (<= HOLD) keeps the last value on screen
-# instead of flickering off. Display only; nothing here feeds control.
-LEAD_SPEED_SMOOTH_TAU = 0.8  # s, exponential smoothing time constant
-LEAD_SPEED_UPDATE_INTERVAL = 0.25  # s, minimum interval between displayed-value updates
-LEAD_SPEED_HOLD = 1.0  # s to keep showing the last value after the lead is lost
 
 
 def _amber_at(u: float) -> tuple[int, int, int]:
@@ -226,16 +208,6 @@ class AugmentedRoadView(CameraView):
     # Per-side blinker animation state: t0 = flash-cycle origin, off_t = release time.
     self._blinker_anim = {"left": {"t0": None, "off_t": None}, "right": {"t0": None, "off_t": None}}
 
-    # Lead speed chip fonts
-    self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
-    self._font_medium: rl.Font = gui_app.font(FontWeight.MEDIUM)
-
-    # Lead speed chip display state (smoothing / update throttle / hold)
-    self._lead_smooth_ms: float | None = None  # smoothed vLead, m/s
-    self._lead_shown_kmh: int | None = None  # value currently on screen, km/h
-    self._lead_updated_at = 0.0  # rl.get_time() when the shown value last changed
-    self._lead_seen_at: float | None = None  # rl.get_time() when the lead was last tracked
-    self._lead_prev_at: float | None = None  # rl.get_time() of the previous draw call
 
   def is_swiping_left(self) -> bool:
     """Check if currently swiping left (for scroller to disable)."""
@@ -318,9 +290,6 @@ class AugmentedRoadView(CameraView):
 
     # Blinker / brake edge glow (drawn over the camera area edges, under the ball/bookmark)
     self._draw_signal_edges()
-
-    # Lead vehicle speed chip (top-right, only while a lead is tracked)
-    self._draw_lead_speed()
 
     # Custom UI extension point - add custom overlays here
     # Use self._content_rect for positioning within camera bounds
@@ -410,58 +379,6 @@ class AugmentedRoadView(CameraView):
         else:
           rl.draw_rectangle_gradient_h(x + w - depth, int(sy), depth, int(seg_h) + 1, EDGE_GLOW_CLEAR, c_edge)
 
-  def _draw_lead_speed(self):
-    sm = ui_state.sm
-    if sm.recv_frame["radarState"] < ui_state.started_frame:
-      return
-    lead = sm['radarState'].leadOne
-    now = rl.get_time()
-
-    if lead.status:
-      raw = max(0.0, lead.vLead)
-      if self._lead_smooth_ms is None or self._lead_seen_at is None or now - self._lead_seen_at > LEAD_SPEED_HOLD:
-        # Fresh acquisition (or re-acquisition after a real gap): start from the raw value.
-        self._lead_smooth_ms = raw
-        self._lead_shown_kmh = int(round(raw * 3.6))
-        self._lead_updated_at = now
-      else:
-        dt = now - self._lead_prev_at if self._lead_prev_at is not None else 0.0
-        if dt > 0.0:
-          alpha = 1.0 - math.exp(-dt / LEAD_SPEED_SMOOTH_TAU)
-          self._lead_smooth_ms += alpha * (raw - self._lead_smooth_ms)
-        if now - self._lead_updated_at >= LEAD_SPEED_UPDATE_INTERVAL:
-          self._lead_shown_kmh = int(round(self._lead_smooth_ms * 3.6))
-          self._lead_updated_at = now
-      self._lead_seen_at = now
-    else:
-      # Lead lost: hold the last value briefly so the chip doesn't flicker, then hide.
-      if self._lead_seen_at is None or now - self._lead_seen_at > LEAD_SPEED_HOLD:
-        self._lead_smooth_ms = None
-        self._lead_shown_kmh = None
-        self._lead_seen_at = None
-        self._lead_prev_at = now
-        return
-    self._lead_prev_at = now
-
-    if self._lead_shown_kmh is None:
-      return
-    num = str(self._lead_shown_kmh)
-    unit = "km/h"
-    num_size = measure_text_cached(self._font_bold, num, LEAD_SPEED_NUM_SIZE)
-    unit_size = measure_text_cached(self._font_medium, unit, LEAD_SPEED_UNIT_SIZE)
-    pad_x, pad_y, gap = 20, 10, 8
-    chip_w = pad_x * 2 + num_size.x + gap + unit_size.x
-    chip_h = pad_y * 2 + LEAD_SPEED_NUM_SIZE
-    r = self._content_rect
-    cx = r.x + r.width - chip_w - LEAD_SPEED_MARGIN
-    cy = r.y + LEAD_SPEED_MARGIN
-    chip = rl.Rectangle(cx, cy, chip_w, chip_h)
-    rl.draw_rectangle_rounded(chip, 0.35, 8, LEAD_SPEED_BG)
-    rl.draw_rectangle_rounded_lines_ex(chip, 0.35, 8, 2, LEAD_SPEED_BORDER)
-    tx = cx + pad_x
-    rl.draw_text_ex(self._font_bold, num, rl.Vector2(tx, cy + pad_y - 4), LEAD_SPEED_NUM_SIZE, 0, rl.WHITE)
-    unit_y = cy + pad_y + LEAD_SPEED_NUM_SIZE - LEAD_SPEED_UNIT_SIZE - 6
-    rl.draw_text_ex(self._font_medium, unit, rl.Vector2(tx + num_size.x + gap, unit_y), LEAD_SPEED_UNIT_SIZE, 0, LEAD_SPEED_UNIT_COLOR)
 
   def _switch_stream_if_needed(self, sm):
     if sm['selfdriveState'].experimentalMode and WIDE_CAM in self.available_streams:

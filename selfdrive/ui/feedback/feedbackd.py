@@ -12,7 +12,10 @@ ButtonType = car.CarState.ButtonEvent.Type
 def main():
   params = Params()
   pm = messaging.PubMaster(['userBookmark', 'audioFeedback'])
-  sm = messaging.SubMaster(['rawAudioData', 'bookmarkButton', 'carState', 'selfdriveStateSP'])
+  # carState/selfdriveStateSP are deliberately NOT subscribed: the only reader is the
+  # disabled (`if False`) LKAS block below, carState sits at the msgq NUM_READERS=15
+  # ceiling (2026-12-10 commIssue), and it woke this loop at 100 Hz for nothing.
+  sm = messaging.SubMaster(['rawAudioData', 'bookmarkButton'])
   should_record_audio = False
   block_num = 0
   waiting_for_release = False
