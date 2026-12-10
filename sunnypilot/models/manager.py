@@ -20,6 +20,18 @@ from openpilot.sunnypilot.models.fetcher import ModelFetcher
 from openpilot.sunnypilot.models.helpers import get_active_bundle, validate_active_bundle, verify_file
 
 
+# The bundle list only changes when the remote catalogue does, and the params
+# cache behind get_available_bundles() is already valid for an hour, yet the
+# old loop re-read and re-parsed the whole catalogue (and re-serialized it
+# into modelManagerSP) every second: 11.1% of a core while parked on
+# 2026-12-10, second only to pandad. Parse it rarely, keep watching the
+# request params every second, and re-send the status on change plus a slow
+# heartbeat so a UI that starts later still gets the list.
+_BUNDLES_REFRESH_S = 300
+_BUNDLES_EMPTY_RETRY_S = 30  # no catalogue yet (offline at boot): retry sooner
+_STATUS_HEARTBEAT_S = 5
+
+
 class ModelManagerSP:
   """Manages model downloads and status reporting"""
 
@@ -32,6 +44,11 @@ class ModelManagerSP:
     self.active_bundle: custom.ModelManagerSP.ModelBundle = get_active_bundle(self.params)
     self._chunk_size = 128 * 1000  # 128 KB chunks
     self._download_start_times: dict[str, float] = {}  # Track start time per model
+    self._bundles_refreshed_at: float | None = None
+    self._status_reported_at: float | None = None
+    self._active_raw_seen = False
+    self._active_raw = None
+    self._missed_download_index = None
 
   def _sync_artifact_progress(self, source_artifact) -> None:
     """Mirror download progress to all artifacts sharing the same filename in the selected bundle."""
@@ -232,36 +249,74 @@ class ModelManagerSP:
     """Main entry point for downloading a model bundle"""
     asyncio.run(self._download_bundle(model_bundle, destination_path))
 
+  def _refresh_bundles(self, now: float) -> None:
+    self.available_models = self.model_fetcher.get_available_bundles()
+    self._bundles_refreshed_at = now
+
+  def _step(self, now: float | None = None) -> None:
+    now = time.monotonic() if now is None else now
+    changed = False
+
+    refresh_s = _BUNDLES_REFRESH_S if self.available_models else _BUNDLES_EMPTY_RETRY_S
+    if self._bundles_refreshed_at is None or now - self._bundles_refreshed_at >= refresh_s:
+      self._refresh_bundles(now)
+      changed = True
+
+    # The UI switches back to the default model by removing this param, so it
+    # is still read every second; validation and re-parsing only run when the
+    # raw value actually changed (validate_active_bundle memoized the same
+    # way internally, so re-calling it on an unchanged bundle did nothing).
+    active_raw = self.params.get("ModelManager_ActiveBundle")
+    if not self._active_raw_seen or active_raw != self._active_raw:
+      validate_active_bundle(self.params, self.available_models)
+      self.active_bundle = get_active_bundle(self.params)
+      self._active_raw = self.params.get("ModelManager_ActiveBundle")  # validation may have removed it
+      self._active_raw_seen = True
+      changed = True
+
+    if (index_to_download := self.params.get("ModelManager_DownloadIndex")) is not None:
+      model_to_download = next((model for model in self.available_models if model.index == index_to_download), None)
+      if model_to_download is None and self._missed_download_index != index_to_download:
+        # Requested from a list we no longer hold: re-parse once for this
+        # index instead of waiting out the refresh interval (or spinning).
+        self._missed_download_index = index_to_download
+        self._refresh_bundles(now)
+        changed = True
+        model_to_download = next((model for model in self.available_models if model.index == index_to_download), None)
+      if model_to_download:
+        try:
+          self.download(model_to_download, Paths.model_root())
+        except Exception as e:
+          cloudlog.exception(e)
+        finally:
+          self.params.remove("ModelManager_DownloadIndex")
+          self.selected_bundle = None
+          self._missed_download_index = None
+          # Downloading mutated the cached bundle's status/progress in place;
+          # re-parse next cycle so the list is clean again, as it was when
+          # every cycle re-parsed.
+          self._bundles_refreshed_at = None
+        changed = True
+
+    if self.params.get("ModelManager_ClearCache"):
+      self.clear_model_cache()
+      self.params.remove("ModelManager_ClearCache")
+      changed = True
+
+    if changed or self._status_reported_at is None or now - self._status_reported_at >= _STATUS_HEARTBEAT_S:
+      self._report_status()
+      self._status_reported_at = now
+
   def main_thread(self) -> None:
     """Main thread for model management"""
     rk = Ratekeeper(1, print_delay_threshold=None)
 
     while True:
       try:
-        self.available_models = self.model_fetcher.get_available_bundles()
-        validate_active_bundle(self.params, self.available_models)
-        self.active_bundle = get_active_bundle(self.params)
-
-        if (index_to_download := self.params.get("ModelManager_DownloadIndex")) is not None:
-          if model_to_download := next((model for model in self.available_models if model.index == index_to_download), None):
-            try:
-              self.download(model_to_download, Paths.model_root())
-            except Exception as e:
-              cloudlog.exception(e)
-            finally:
-              self.params.remove("ModelManager_DownloadIndex")
-              self.selected_bundle = None
-
-        if self.params.get("ModelManager_ClearCache"):
-          self.clear_model_cache()
-          self.params.remove("ModelManager_ClearCache")
-
-        self._report_status()
-        rk.keep_time()
-
+        self._step()
       except Exception as e:
         cloudlog.exception(f"Error in main thread: {str(e)}")
-        rk.keep_time()
+      rk.keep_time()
 
   def clear_model_cache(self) -> None:
     """
