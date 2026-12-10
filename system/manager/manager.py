@@ -144,6 +144,8 @@ def manager_thread() -> None:
 
   started_prev = False
   ignition_prev = False
+  running_prev: tuple | None = None
+  running_logged_at = 0.0
 
   while True:
     sm.update(1000)
@@ -168,10 +170,20 @@ def manager_thread() -> None:
 
     ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore)
 
-    running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m", p.name)
-                       for p in managed_processes.values() if p.proc)
-    print(running)
-    cloudlog.debug(running)
+    # managerState below stays at 2 Hz and is the logged record of what was
+    # running; this human-readable line was also printed and sent through
+    # swaglog every cycle, almost always byte-identical. Emit it when the
+    # process set, a pid or an alive flag changes, plus a minute heartbeat.
+    # Start/kill/death events are logged separately in process.py.
+    running_state = tuple((p.name, p.proc.pid, p.proc.is_alive()) for p in managed_processes.values() if p.proc)
+    now = time.monotonic()
+    if running_state != running_prev or now - running_logged_at >= 60:
+      running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if alive else "\u001b[31m", name)
+                         for name, _, alive in running_state)
+      print(running)
+      cloudlog.debug(running)
+      running_prev = running_state
+      running_logged_at = now
 
     # send managerState
     msg = messaging.new_message('managerState', valid=True)
