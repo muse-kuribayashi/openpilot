@@ -157,8 +157,10 @@ class ModelRenderer(Widget, ModelRendererSP):
         return
 
       self._update_model(lead_one, path_x_array)
-      if render_lead_indicator:
-        self._update_leads(radar_state, path_x_array)
+      # _update_leads is not called: the chevron draw below is disabled and
+      # nothing else reads _lead_vehicles in the mici UI, so projecting both
+      # leads on every model update (20 Hz) was dead work. Restore the call
+      # together with _draw_lead_indicator if the chevron ever comes back.
       self._transform_dirty = False
 
     # Draw elements (hide when disengaged)
