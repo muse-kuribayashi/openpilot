@@ -147,7 +147,11 @@ PULL_SLEW_OUT = 1.0e-3       # [1/m/s] faster unwind while the gate is closed (s
 # of centre, so the correction is negative curvature).
 PULL_PD_TAU = 1.2            # [s] one-pole on dev
 PULL_PD_RATE_TAU = 0.8       # [s] one-pole on dev rate
-PULL_PD_DEADBAND = 0.10      # [m]
+# Route63 straight >=60 filtered deviation median was -0.109 m, right at the
+# old 0.10 m deadband edge, so typical offset got almost no P term. 0.07 adds
+# at most Kp*0.03 = 0.06e-4 1/m before fade/env/cap; cap, fade and gates are
+# unchanged. Closed-loop improvement is not yet proven on the car.
+PULL_PD_DEADBAND = 0.07      # [m]
 PULL_PD_KP = 2.0e-4          # [1/m per m]
 PULL_PD_KD = 4.0e-4          # [1/m per m/s]
 PULL_PD_CAP = 1.5e-4         # [1/m] hard authority cap (old pull: 2.4e-3)
