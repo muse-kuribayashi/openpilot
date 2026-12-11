@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 from openpilot.selfdrive.controls.lib.e2e_lateral_shaping import (FADE_HI, PULL_CAP, PULL_DEADBAND,
-                                                                  PULL_LOOKAHEAD, PULL_PD_CAP, PULL_PD_DEADBAND, PULL_PD_KP, SETTLE_TIME,
+                                                                  PULL_LOOKAHEAD, PULL_PD_CAP, PULL_PD_DEADBAND, PULL_PD_FADE_LO, PULL_PD_KP, SETTLE_TIME,
                                                                   e2e_lateral_update, initial_state)
 
 DT = 0.01  # controlsd rate
@@ -142,6 +142,17 @@ class TestE2eCentrePull(unittest.TestCase):
   def test_guard_closed_no_pull(self):
     _, outs = run(initial_state(), np.zeros(6000), dev=0.40, centre=-0.40, guard_ok=False)
     np.testing.assert_allclose(outs, 0.0, atol=1e-12)
+
+  def test_pd_fade_gentle_curve_and_tight_zero(self):
+    # 2026-12-11 route 6b: at the PD fade start a sustained offset gets the
+    # full steady P term (the damping fade alone left only ~half there),
+    # while at/above FADE_HI the pull is still exactly zero.
+    k = PULL_PD_FADE_LO
+    _, outs = run(initial_state(), np.full(12000, k), dev=0.40, centre=-0.40)
+    self.assertAlmostEqual(outs[-1] - k, -PULL_PD_KP * (0.40 - PULL_PD_DEADBAND), delta=2.0e-6)
+    for k_tight in (FADE_HI, 3.0e-3, -3.0e-3):
+      _, outs = run(initial_state(), np.full(12000, k_tight), dev=0.40, centre=-0.40)
+      self.assertAlmostEqual(outs[-1], k_tight, delta=1.0e-9)
 
 
 if __name__ == "__main__":

@@ -157,6 +157,16 @@ PULL_PD_KD = 4.0e-4          # [1/m per m/s]
 PULL_PD_CAP = 1.5e-4         # [1/m] hard authority cap (old pull: 2.4e-3)
 PULL_PD_ENV_IN_TAU = 2.0     # [s]
 PULL_PD_ENV_OUT_TAU = 0.7    # [s]
+# 2026-12-11 route 6b: the remaining gentle-curve offset is path-side
+# (dev at 10 m tracks the actual offset, corr 0.98-0.99; actual vs desired
+# curvature error ~0), but the shared damping fade removed most of the PD
+# exactly there (fade median 0.20 in the -0.40 m R~570 m episode, applied
+# |bias| 0.11e-4 vs 0.66e-4 unfaded; gentle >=60 km/h |lat|>0.2 m: 0.19 vs
+# 0.52e-4). The PD therefore gets its own fade start, while the zero point
+# stays FADE_HI: tight curves (>= 2.0e-3 1/m) still get exactly no pull,
+# the damping fade, cap, gains, deadband and all gates are unchanged, and
+# straights (already fade 1.0) are untouched.
+PULL_PD_FADE_LO = 1.3e-3     # [1/m] PD pull fully open at/below this smoothed |curvature| (zero at FADE_HI)
 
 
 def initial_state():
@@ -280,7 +290,9 @@ def e2e_lateral_update(state, kappa_in, dev, centre, pull_ok, frozen, dt):
   alpha = 1.0 if frozen_eff else 1.0 - (1.0 - ALPHA_MIN) * fade
   kappa_out = kappa_lp + alpha * (kappa_in - kappa_lp)
 
-  pull_state, bias = e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt)
+  # PD pull fade: later start than the damping fade, same zero at FADE_HI.
+  pull_fade = min(max((FADE_HI - abs_curv_smooth) / (FADE_HI - PULL_PD_FADE_LO), 0.0), 1.0)
+  pull_state, bias = e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, pull_fade, dt)
   kappa_out += bias
 
   return (abs_curv_smooth, kappa_lp, settle_timer, pull_state), kappa_out
