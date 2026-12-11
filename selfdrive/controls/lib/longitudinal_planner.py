@@ -19,7 +19,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (LAUNCH_ARM_MAX_V, LAUNCH_WINDOW_S,
   BrakeOnsetShaper, CongestionSyncShaping, FreeAccelBuildup, StopApproachShaper, apply_closing_gain, apply_launch_floor, blend_rescue_active, launch_floor_active,
-  BlendRescueGate, LEAD_RESCUE_ACCEL_CAP, LEAD_RESCUE_BUILDUP_TAU_SCALE)
+  BlendRescueGate, LEAD_RESCUE_ACCEL_CAP, LEAD_RESCUE_BUILDUP_TAU_SCALE,
+  A_CRUISE_MAX_VALS_E2E_CLEAR, LeadVRelEvidence, e2e_clear_road)
 
 A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -43,8 +44,10 @@ def get_max_accel(v_ego):
 A_CRUISE_MAX_VALS_E2E = [0.7, 0.75, 0.45, 0.30, 0.25, 0.20]
 A_CRUISE_MAX_BP_E2E = [0., 10., 15., 20., 25., 40.]
 
-def get_max_accel_e2e(v_ego):
-  return np.interp(v_ego, A_CRUISE_MAX_BP_E2E, A_CRUISE_MAX_VALS_E2E)
+def get_max_accel_e2e(v_ego, clear=False):
+  # clear: the +0.05 highway step for a clear road only (2026-12-11,
+  # see e2e_clear_road in e2e_longitudinal_shaping.py)
+  return np.interp(v_ego, A_CRUISE_MAX_BP_E2E, A_CRUISE_MAX_VALS_E2E_CLEAR if clear else A_CRUISE_MAX_VALS_E2E)
 
 def get_coast_accel(pitch):
   return np.sin(pitch) * -5.65 - 0.3  # fitted from data using xx/projects/allow_throttle/compute_coast_accel.py
@@ -83,6 +86,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     self.congestion_shaping = CongestionSyncShaping()  # local mod (2026-12-09): e2e congestion-sync state, N-BOX only use
     self.rescue_gate = BlendRescueGate()  # local mod (2026-12-09): e2e blend-rescue gate state, N-BOX only use
     self.brake_onset_shaper = BrakeOnsetShaper()  # local mod (2026-12-09): e2e brake-onset state, N-BOX only use
+    self.lead_vrel_evidence = LeadVRelEvidence()  # local mod (2026-12-11): filtered far-lead vRel for rescue gate + closing gain, N-BOX only use
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -108,14 +112,20 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       throttle_prob = 1.0
     return x, v, a, j, throttle_prob
 
-  def _shape_e2e_stages_1_to_6(self, a_target, model_a_target, lead_one, v_ego, congestion_shaping, brake_onset_shaper, traj_min):
+  def _shape_e2e_stages_1_to_6(self, a_target, model_a_target, lead_one, v_ego, congestion_shaping, brake_onset_shaper, traj_min, lead_rescue=False, v_rel_evidence=None):
     # Stages 1)-6) of the e2e shaping block, factored out so the
     # free-accel shadow chain (see update()) can step an identical
     # copy. Everything except the two stateful stage objects is an
     # input, so the real and shadow chains differ only in the command
     # they are fed and in their own stage state.
     # 1) candidate A accel ceiling: lowers positive commands only.
-    a_target = min(a_target, get_max_accel_e2e(v_ego))
+    # On a clear road (no lead, or a rescued far non-closing lead) the
+    # table is one small step higher at highway speed (2026-12-11:
+    # the ceiling, not the MPC, was the set-speed hesitation).
+    if v_rel_evidence is None:
+      v_rel_evidence = lead_one.vRel
+    clear = e2e_clear_road(lead_one.status, lead_rescue, lead_one.dRel, v_ego, v_rel_evidence, lead_one.aLeadK)
+    a_target = min(a_target, get_max_accel_e2e(v_ego, clear))
 
     # 2) launch assist. From a commanded stop the blend inherits the
     # MPC's obstacle ramp (measured command 0.10 -> 0.71 over ~4 s at
@@ -151,7 +161,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
     # knocking small positive commands across zero on every closing
     # dither, which produced the accel->coast->accel cycling.
     if lead_one.status and lead_one.aLeadK > -1.0 and a_target > 0.0:
-      closing_speed = -lead_one.vRel
+      closing_speed = -v_rel_evidence  # filtered far-lead evidence (2026-12-11); raw close/slow/braking
       if closing_speed > 0.0:
         a_target = apply_closing_gain(a_target, closing_speed)
 
@@ -318,8 +328,18 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       # here (the gate is only stepped inside this branch and is reset
       # in the classic branch, so no state leaks across mode switches).
       lead_one = sm['radarState'].leadOne
+      v_rel_evidence = lead_one.vRel
       if self.CP.carFingerprint == "HONDA_NBOX_2G":
-        rescue = self.rescue_gate.update(lead_one.status, lead_one.vRel, lead_one.dRel,
+        # local mod (2026-12-11): the rescue gate and closing gain share
+        # filtered far-lead vRel evidence (single-frame radar jumps at
+        # 60-105 m were cutting off sustained acceleration); raw radar
+        # still drives the MPC, model, FCW and every aLeadK bypass.
+        if reset_state:
+          self.lead_vrel_evidence.reset()
+        else:
+          v_rel_evidence = self.lead_vrel_evidence.update(lead_one.status, lead_one.vRel, lead_one.dRel,
+                                                          v_ego, lead_one.aLeadK, self.dt)
+        rescue = self.rescue_gate.update(lead_one.status, v_rel_evidence, lead_one.dRel,
                                          v_ego, lead_one.aLeadK, self.dt)
         if rescue and not reset_state:
           lead_rescue = bool(lead_one.status)
@@ -336,6 +356,7 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
         self.mpc.source = LongitudinalPlanSource.e2e
     else:
       self.rescue_gate.reset()
+      self.lead_vrel_evidence.reset()  # local mod (2026-12-11): no vRel evidence while e2e is inactive
       output_a_target = output_a_target_mpc
       self.output_should_stop = output_should_stop_mpc
       self.stop_approach_shaper.reset()  # local mod (2026-12-09): no stage-5 state while e2e is inactive
@@ -374,7 +395,8 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       traj_min = float(np.min(self.a_desired_trajectory))
       self.output_a_target = self._shape_e2e_stages_1_to_6(self.output_a_target, output_a_target_e2e,
                                                            lead_one, v_ego, self.congestion_shaping,
-                                                           self.brake_onset_shaper, traj_min)
+                                                           self.brake_onset_shaper, traj_min,
+                                                           lead_rescue=lead_rescue, v_rel_evidence=v_rel_evidence)
 
       # 7) stop-approach shaping toward Mo's terminal profile
       # (STOP-APPROACH.md): in the committed-stop regime (lead stopped,

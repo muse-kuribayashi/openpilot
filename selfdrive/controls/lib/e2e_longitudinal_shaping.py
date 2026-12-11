@@ -176,6 +176,88 @@ def gap_error(d_rel, v_rel, v_ego):
   return (d_rel + v_lead ** 2 / 5.0) - (v_ego ** 2 / 5.0 + 3.0 * v_ego + 6.0)
 
 
+# Filtered lead-vRel evidence + clear-road ceiling (2026-12-11 evening,
+# return/tuning-long/REPORT.md). Frame-exact replay of route 6b
+# (max abs error 0.004 m/s^2 over all 476 s of longitudinal control)
+# showed the wave's corners are not the MPC: all 12 clean-following
+# command steps >0.15 m/s^2 came from single-frame radar vRel jumps
+# of 1.1-3.2 m/s at 60-105 m (aLeadK ~0, MPC essentially unchanged),
+# fed raw into (a) the closing-speed gain above and (b) the rescue
+# gate's hard-closing exit / far entry. In that pool |dvRel| per frame
+# has median 0.33 and p90 1.06 m/s - the raw signal at that range is
+# mostly noise, while a real approach persists for seconds. The
+# shaping stages therefore share one one-pole evidence filter
+# (tau 0.4 s) for vRel, but ONLY where the noise lives: v_ego >= 8 m/s,
+# gap >= 2.5 s, lead not braking (aLeadK > -0.4, the congestion-freeze
+# / brake-onset shoulder). Close, slow or braking-lead frames snap to
+# the raw value, a new far lead starts from neutral (0) evidence, and
+# the MPC, model, FCW, shouldStop, close-band cap and every aLeadK
+# bypass keep seeing raw radar state - this filter can only change
+# what the rescue gate and the closing gain believe about vRel.
+# Replay (open loop, current chain as base): clean steps 12 -> 0
+# (route 6b), 7 -> 0 (63), 10 -> 1 (54), 38 -> 8 (61, the rest real
+# braking edges); genuine aLeadK <= -1 frames bit-identical (54),
+# congestion bit-identical (61). Honest cost: command band RMS rises
+# ~5% because sustained acceleration is no longer cut off, and on
+# route 61 one brake onset starts 0.15 m/s^2 higher, so the existing
+# onset release line reaches the same braking ~0.08 s later
+# (6 frames). Pullaway medians barely move - the tail is the MPC.
+VREL_EVIDENCE_TAU = 0.4          # [s] one-pole lag on far-lead vRel evidence
+VREL_EVIDENCE_MIN_GAP = 2.5      # [s] closer than this: raw vRel
+VREL_EVIDENCE_MIN_SPEED = 8.0    # [m/s] congestion regime untouched
+VREL_EVIDENCE_ALK_SNAP = -0.4    # [m/s^2] braking shoulder: raw vRel
+
+# Clear-road accel ceiling, same study: with no lead and >5 km/h below
+# set speed the MPC asked +0.85 median on route 6b while the e2e
+# ceiling table (0.30 at 20 m/s, 0.25 at 25) held the command at
+# +0.24 - the measured set-speed hesitation, binding in 96% of that
+# pool. Mo asked for speed maintenance first and a more aggressive
+# gap close, so the ceiling rises by one small step (+0.05 at highway
+# speed, still far below the classic table's ~0.65 and the 0.55 rescue
+# cap) ONLY on a clear road: no lead, or a rescued far lead
+# (gap >= 3.5 s) that the filtered evidence says is not closing.
+# Following, approach and congestion ceilings are unchanged, and the
+# build-up lag still shapes the rise. +0.10 was measured too and left
+# unshipped as the next step if this one feels right.
+A_CRUISE_MAX_VALS_E2E_CLEAR = [0.7, 0.75, 0.48, 0.35, 0.30, 0.25]
+CLEAR_ROAD_GAP = 3.5             # [s] far-lead gap for the clear ceiling
+CLEAR_ROAD_VREL_MIN = -0.5       # [m/s] filtered evidence: no real closing
+
+
+class LeadVRelEvidence:
+  """One-pole vRel evidence for the rescue gate + closing gain (see
+  above). One instance lives in the planner; stepped every e2e cycle,
+  reset with the rescue gate so no state leaks across engagements."""
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self._x = None
+
+  def update(self, lead_status, v_rel, d_rel, v_ego, a_lead_k, dt):
+    if not lead_status:
+      self._x = None
+      return v_rel
+    if v_ego >= VREL_EVIDENCE_MIN_SPEED and d_rel / max(v_ego, 0.1) >= VREL_EVIDENCE_MIN_GAP \
+        and a_lead_k > VREL_EVIDENCE_ALK_SNAP:
+      if self._x is None:
+        self._x = 0.0
+      self._x += (v_rel - self._x) * (1.0 - math.exp(-dt / VREL_EVIDENCE_TAU))
+    else:
+      self._x = v_rel
+    return self._x
+
+
+def e2e_clear_road(lead_status, lead_rescue, d_rel, v_ego, v_rel_evidence, a_lead_k):
+  """Whether the clear-road ceiling applies: no lead, or a rescued
+  far lead that is not closing and not genuinely braking."""
+  if not lead_status:
+    return True
+  return bool(lead_rescue and d_rel / max(v_ego, 0.1) >= CLEAR_ROAD_GAP
+              and v_rel_evidence >= CLEAR_ROAD_VREL_MIN and a_lead_k > -1.0)
+
+
 class BlendRescueGate:
   """Blend-rescue gate (fix 2): decides, per planner cycle, whether
   the e2e blend adopts the MPC command instead of min(model, MPC).

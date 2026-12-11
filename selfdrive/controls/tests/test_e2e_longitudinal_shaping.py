@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import math
 import unittest
 
 import numpy as np
@@ -41,7 +42,11 @@ from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (LEAD_RESC
                                                                        blend_rescue_active,
                                                                        launch_ceiling,
                                                                        launch_floor_active,
-                                                                       stop_approach_floor)
+                                                                       stop_approach_floor,
+                                                                       A_CRUISE_MAX_VALS_E2E_CLEAR,
+                                                                       LeadVRelEvidence,
+                                                                       VREL_EVIDENCE_TAU,
+                                                                       e2e_clear_road)
 
 try:
   from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import BrakeOnsetShaper
@@ -364,6 +369,56 @@ class TestLeadRescueCap(unittest.TestCase):
     # lead-present rescue structurally impossible
     self.assertEqual(LEAD_RESCUE_ACCEL_CAP, 0.55)
     self.assertLess(LEAD_RESCUE_ACCEL_CAP, 0.6)
+
+
+class TestLeadVRelEvidence(unittest.TestCase):
+  def test_far_spike_is_damped_and_sustained_closing_arrives(self):
+    f = LeadVRelEvidence()
+    # new far lead starts from neutral: a -2.2 one-frame spike (route 6b
+    # 20:43:49 shape) moves the evidence only one filter step
+    x = f.update(True, -2.2, 94.0, 21.4, 0.0, DT)
+    self.assertAlmostEqual(x, -2.2 * (1 - math.exp(-DT / VREL_EVIDENCE_TAU)), places=12)
+    self.assertGreater(x, -0.3)
+    # sustained real closing reaches the raw level within ~2 s
+    for _ in range(40):
+      x = f.update(True, -2.2, 94.0, 21.4, 0.0, DT)
+    self.assertLess(x, -2.15)
+
+  def test_close_slow_and_braking_snap_to_raw(self):
+    f = LeadVRelEvidence()
+    f.update(True, 0.5, 90.0, 20.0, 0.0, DT)
+    self.assertEqual(f.update(True, -3.0, 40.0, 20.0, 0.0, DT), -3.0)    # gap 2.0 s
+    self.assertEqual(f.update(True, -2.0, 30.0, 6.0, 0.0, DT), -2.0)     # congestion speed
+    self.assertEqual(f.update(True, -3.5, 90.0, 20.0, -0.4, DT), -3.5)   # braking shoulder
+    self.assertEqual(f.update(True, -3.5, 90.0, 20.0, -1.2, DT), -3.5)   # genuine braking
+
+  def test_no_lead_and_reset_clear_state(self):
+    f = LeadVRelEvidence()
+    for _ in range(20):
+      f.update(True, -2.0, 90.0, 20.0, 0.0, DT)
+    self.assertEqual(f.update(False, 0.0, 0.0, 20.0, 0.0, DT), 0.0)
+    # next far lead is a new vehicle: evidence restarts from neutral
+    self.assertGreater(f.update(True, -2.0, 90.0, 20.0, 0.0, DT), -0.3)
+    f.reset()
+    self.assertGreater(f.update(True, -2.0, 90.0, 20.0, 0.0, DT), -0.3)
+
+
+class TestClearRoad(unittest.TestCase):
+  def test_clear_only_no_lead_or_far_non_closing_rescue(self):
+    self.assertTrue(e2e_clear_road(False, False, 0.0, 25.0, 0.0, 0.0))
+    self.assertTrue(e2e_clear_road(True, True, 100.0, 25.0, -0.2, 0.0))    # 4.0 s, not closing
+    self.assertFalse(e2e_clear_road(True, True, 100.0, 25.0, -0.6, 0.0))   # closing approach
+    self.assertFalse(e2e_clear_road(True, True, 75.0, 25.0, 0.5, 0.0))     # 3.0 s following
+    self.assertFalse(e2e_clear_road(True, False, 100.0, 25.0, 0.5, 0.0))   # not rescued
+    self.assertFalse(e2e_clear_road(True, True, 100.0, 25.0, 0.5, -1.0))   # genuine braking
+
+  def test_clear_table_is_one_small_step_and_below_rescue_cap(self):
+    base = [0.7, 0.75, 0.45, 0.30, 0.25, 0.20]
+    self.assertEqual(A_CRUISE_MAX_VALS_E2E_CLEAR[:2], base[:2])  # low speed untouched
+    for clear, b in zip(A_CRUISE_MAX_VALS_E2E_CLEAR, base):
+      self.assertGreaterEqual(clear, b)
+      self.assertLessEqual(clear - b, 0.05 + 1e-12)
+    self.assertLess(max(A_CRUISE_MAX_VALS_E2E_CLEAR[2:]), LEAD_RESCUE_ACCEL_CAP)
 
 
 if __name__ == "__main__":
@@ -1146,6 +1201,7 @@ class TestBrakeOnsetLifecycle(unittest.TestCase):
       if prev is not None and holding and out < prev:
         self.assertLessEqual(prev - out, ONSET_RELEASE_JERK * DT + 1e-9)
       prev = out
+
 
 
 if __name__ == "__main__":
