@@ -3,7 +3,7 @@ import os
 from typing import NoReturn, TypedDict
 
 from cereal import messaging
-from openpilot.common.realtime import Ratekeeper
+from openpilot.common.realtime import Ratekeeper, set_core_affinity
 from openpilot.common.swaglog import cloudlog
 
 JIFFY = os.sysconf(os.sysconf_names['SC_CLK_TCK'])
@@ -129,7 +129,14 @@ _smaps_path: str | None = None  # auto-detected on first call
 
 # per-VMA smaps is expensive (kernel walks page tables for every VMA).
 # cache results and only refresh every N cycles to keep CPU low.
+# Refreshes are staggered round-robin over the N cycles: route 63 (2026-12-11)
+# showed the old all-at-once refresh as a 53%-of-one-core burst over the 2 s
+# message window every 40 s (50 processes with RSS > 5 MB, ~1 s of CPU in one
+# message, on core 5 next to the UI and plannerd), against 3.0% for ordinary
+# messages. Each process still refreshes every 40 s; only the phase differs.
 _smaps_cache: dict[int, SmapsData] = {}
+_smaps_slot: dict[int, int] = {}
+_smaps_next_slot = 0
 _smaps_cycle = 0
 _SMAPS_EVERY = 20  # refresh every 20th cycle (40s at 0.5Hz)
 
@@ -158,8 +165,14 @@ def _read_smaps(pid: int) -> SmapsData:
 
 
 def _get_smaps_cached(pid: int) -> SmapsData:
-  """Return cached smaps data, refreshing every _SMAPS_EVERY cycles."""
-  if _smaps_cycle == 0 or pid not in _smaps_cache:
+  """Return cached smaps data, refreshing every _SMAPS_EVERY cycles on this
+  pid's own slot (see above). A pid seen for the first time is read at once."""
+  global _smaps_next_slot
+  if pid not in _smaps_slot:
+    _smaps_slot[pid] = _smaps_next_slot % _SMAPS_EVERY
+    _smaps_next_slot += 1
+    _smaps_cache[pid] = _read_smaps(pid)
+  elif _smaps_cycle == _smaps_slot[pid]:
     _smaps_cache[pid] = _read_smaps(pid)
   return _smaps_cache.get(pid, {'pss': 0, 'pss_anon': 0, 'pss_shmem': 0})
 
@@ -257,6 +270,10 @@ def build_proc_log_message(msg) -> None:
   pl = msg.procLog
 
   procs = _thin_kernel_threads(_procs())
+  alive = {r['pid'] for r in procs}
+  for cache in (_smaps_cache, _smaps_slot):
+    for pid in [pid for pid in cache if pid not in alive]:
+      del cache[pid]
   l = pl.init('procs', len(procs))
   for i, r in enumerate(procs):
     proc = l[i]
@@ -317,6 +334,12 @@ def build_proc_log_message(msg) -> None:
 
 
 def main() -> NoReturn:
+  # Diagnostics only, 0.5 Hz, no realtime priority: keep it off the control
+  # and UI cores. Unpinned, it sat on core 5 in 554 of 600 route-63 samples
+  # (core 4 in 33 more) and its smaps bursts filled that core (p95 98%),
+  # competing for cache/memory bandwidth with the UI and plannerd. Same
+  # little-core set athenad and uploader already use.
+  set_core_affinity([0, 1, 2, 3])
   pm = messaging.PubMaster(['procLog'])
   rk = Ratekeeper(0.5)
   while True:
