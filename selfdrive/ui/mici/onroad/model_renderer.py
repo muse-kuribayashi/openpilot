@@ -140,7 +140,6 @@ class ModelRenderer(Widget, ModelRendererSP):
     model = sm['modelV2']
     radar_state = sm['radarState'] if sm.valid['radarState'] else None
     lead_one = radar_state.leadOne if radar_state else None
-    render_lead_indicator = self._longitudinal_control and radar_state is not None
 
     # Update model data when needed. radarState alone does not trigger this: it is 20 Hz
     # but unsynchronised with modelV2, so the union fired on ~90% of 30 fps frames, while
@@ -159,8 +158,9 @@ class ModelRenderer(Widget, ModelRendererSP):
       self._update_model(lead_one, path_x_array)
       # _update_leads is not called: the chevron draw below is disabled and
       # nothing else reads _lead_vehicles in the mici UI, so projecting both
-      # leads on every model update (20 Hz) was dead work. Restore the call
-      # together with _draw_lead_indicator if the chevron ever comes back.
+      # leads on every model update (20 Hz) was dead work. The flag and the
+      # draw branch are gone too, so nothing can re-enable an empty chevron:
+      # restoring it means restoring flag, _update_leads call and draw.
       self._transform_dirty = False
 
     # Draw elements (hide when disengaged)
@@ -168,8 +168,6 @@ class ModelRenderer(Widget, ModelRendererSP):
       self._draw_lane_lines()
       self._draw_path(sm)
 
-    # if render_lead_indicator and radar_state:
-    #   self._draw_lead_indicator()
 
   def _update_raw_points(self, model):
     """Update raw 3D points from model data"""

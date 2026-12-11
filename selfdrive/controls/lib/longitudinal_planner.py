@@ -418,15 +418,18 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       # every lead dropout collapse the command to the shadow's
       # coasting level and every reappearance step it back. Downward
       # moves still pass instantly, so braking is never delayed.
-      # local mod (2026-12-11): a lead-present rescue rise uses half
+      # local mod (2026-12-11): a lead-present rescue rise uses 0.6x
       # the no-lead tau (LEAD_RESCUE_BUILDUP_TAU_SCALE - measured
-      # hesitation, see e2e_longitudinal_shaping.py). lead_rescue
-      # implies a lead is present, so the two gate arms are mutually
-      # exclusive and the no-lead profile keeps tau_scale=1.0 exactly.
+      # hesitation, see e2e_longitudinal_shaping.py). lead_rescue is
+      # only set from bool(lead_one.status) above, so the explicit
+      # status check is a no-op guard, and the no-lead arm always
+      # keeps tau_scale=1.0. The shared build-up state can still carry
+      # a faster rescue rise into the first no-lead frames (measured
+      # 70 frames, max +0.0084 m/s^2, route 63) - not bit-identical.
       if ((not lead_one.status and v_ego >= 2.0 and v_cruise - v_ego >= 0.5)
           or (lead_rescue and v_ego >= 3.0)) \
           and self.output_a_target > 0.0 and not self.output_should_stop:
-        tau_scale = LEAD_RESCUE_BUILDUP_TAU_SCALE if lead_rescue else 1.0
+        tau_scale = LEAD_RESCUE_BUILDUP_TAU_SCALE if (lead_rescue and lead_one.status) else 1.0
         self.output_a_target = self.free_accel_buildup.update(self.output_a_target, v_ego, self.dt, tau_scale=tau_scale)
       else:
         self.free_accel_buildup.track(self.output_a_target)

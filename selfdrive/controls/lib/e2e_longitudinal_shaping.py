@@ -489,17 +489,28 @@ BUILDUP_TAU_VALS = [0.45, 0.75, 1.15, 1.15]    # [s]
 # Lead-present rescue scale (2026-12-11, drive-20261211/ANALYSIS.md
 # sections 4/7). The table above is Mo's measured NO-LEAD free-accel
 # profile; applying it unchanged to a lead-present rescue (2026-12-10)
-# removed the rescue step but also stacked a second lag on top of the
-# MPC's own rise: in 9 measured pullaway events (route 63) the MPC
-# alone reached +0.2 m/s^2 in a median 1.30 s, the final command in
-# 2.75 s (p75 4.90 s) - the hesitation Mo reported. Open-loop replay
-# of the recorded chain with tau halved for lead-present rescue only
-# gives +0.2 in a median 2.05 s (p75 2.45 s) with command steps
-# >0.15 m/s^2 essentially unchanged (7 -> 8), while removing the
-# build-up entirely brings the steps back (22, jerk p95 x2). The
-# no-lead profile, ceiling, rescue cap, closing gain and every
+# stacked a second lag on top of the MPC's own rise: in 9 measured
+# pullaway events (route 63) the MPC alone reached +0.2 m/s^2 in a
+# median 1.30 s, the final command in 2.75 s (p75 4.90 s) - the
+# hesitation Mo reported. Open-loop replay of the recorded chain
+# (256.3 s clean pool, crew-fix census): scale 0.7 gives +0.2 median
+# 2.25 s (misses the pre-set <=2.2 s), 0.5 gives 2.05 s but command
+# steps >0.15 rise 7 -> 8 (1.64 -> 1.87/min; the pre-set "about
+# 1.6/min" was already exceeded by the current build, so it is read
+# honestly as "no more than current", not quietly widened), and 0.6
+# gives 2.10 s (p75 2.55 s) with steps still 7, jerk p95
+# 0.311 -> 0.320 and reversals 19 -> 21. All counted steps are
+# downward command drops, enlarged because the rise got higher first,
+# so the 7-vs-8 margin is one threshold crossing, not proof of zero
+# cost. 0.6 keeps 93% of the 0.5 median gain at lower cost.
+# Exclusivity, honestly: the tau scale itself only ever applies with
+# a lead present (planner sets lead_rescue = bool(lead_one.status)),
+# but the build-up state is shared, so a faster rescue rise carries
+# into the first no-lead frames after the lead disappears: 70 of 282
+# no-lead gate frames in route 63 (3 runs, max +0.0084 m/s^2 at 0.6).
+# The no-lead tau, ceiling, rescue cap, closing gain and every
 # downward/braking move are untouched.
-LEAD_RESCUE_BUILDUP_TAU_SCALE = 0.5
+LEAD_RESCUE_BUILDUP_TAU_SCALE = 0.6
 
 
 def buildup_tau(v_ego):

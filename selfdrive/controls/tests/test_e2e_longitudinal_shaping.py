@@ -657,11 +657,11 @@ class TestFreeAccelBuildup(unittest.TestCase):
     shaper.track(0.5)
     self.assertEqual(shaper.update(0.5, 14.0, self.DT), 0.5)
 
-  def test_lead_rescue_tau_scale_is_half(self):
+  def test_lead_rescue_tau_scale_is_point_six(self):
     # 2026-12-11 measured hesitation fix: lead-present rescue only
-    self.assertEqual(LEAD_RESCUE_BUILDUP_TAU_SCALE, 0.5)
+    self.assertEqual(LEAD_RESCUE_BUILDUP_TAU_SCALE, 0.6)
 
-  def test_scaled_step_response_matches_half_tau(self):
+  def test_scaled_step_response_matches_scaled_tau(self):
     import math
     for v_ego, tau in zip(BUILDUP_TAU_BP, BUILDUP_TAU_VALS):
       shaper = FreeAccelBuildup()
@@ -669,15 +669,16 @@ class TestFreeAccelBuildup(unittest.TestCase):
              for _ in range(int(8.0 / self.DT))]
       t50 = next(i * self.DT for i, x in enumerate(out) if x >= 0.5)
       t90 = next(i * self.DT for i, x in enumerate(out) if x >= 0.9)
-      self.assertAlmostEqual(t50, tau * 0.5 * math.log(2), delta=self.DT)
-      self.assertAlmostEqual(t90, tau * 0.5 * math.log(10), delta=self.DT)
+      self.assertAlmostEqual(t50, tau * 0.6 * math.log(2), delta=self.DT)
+      self.assertAlmostEqual(t90, tau * 0.6 * math.log(10), delta=self.DT)
       # never above the command, monotone rise
       self.assertLessEqual(max(out), 1.0)
       for a, b in zip(out, out[1:]):
         self.assertLessEqual(a, b + 1e-12)
 
   def test_default_scale_is_bit_identical_to_explicit_one(self):
-    # the no-lead profile must not move by a single bit
+    # tau_scale=1.0 (the no-lead arm) is the unscaled profile, bit for bit;
+    # shared state carried from a rescue rise is a separate, measured effect
     a, b = FreeAccelBuildup(), FreeAccelBuildup()
     for i in range(400):
       cmd = 0.6 if i % 97 < 60 else -0.2
@@ -690,6 +691,21 @@ class TestFreeAccelBuildup(unittest.TestCase):
       shaper.update(1.0, 14.0, self.DT, tau_scale=LEAD_RESCUE_BUILDUP_TAU_SCALE)
     self.assertEqual(shaper.update(0.1, 14.0, self.DT, tau_scale=LEAD_RESCUE_BUILDUP_TAU_SCALE), 0.1)
     self.assertEqual(shaper.update(-1.5, 14.0, self.DT, tau_scale=LEAD_RESCUE_BUILDUP_TAU_SCALE), -1.5)
+
+  def test_planner_wiring_scaled_tau_requires_lead_status(self):
+    # Wiring, not just the class (2026-12-11 crew review): the planner
+    # must derive lead_rescue from lead_one.status AND gate the scaled
+    # tau on both, so no no-lead frame can ever get the rescue tau.
+    import ast
+    from pathlib import Path
+    src = (Path(__file__).parents[1] / "lib" / "longitudinal_planner.py").read_text()
+    assigns = {}
+    for node in ast.walk(ast.parse(src)):
+      if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        assigns.setdefault(node.targets[0].id, []).append(ast.unparse(node.value))
+    self.assertIn("bool(lead_one.status)", assigns["lead_rescue"])
+    self.assertEqual(assigns["tau_scale"],
+                     ["LEAD_RESCUE_BUILDUP_TAU_SCALE if lead_rescue and lead_one.status else 1.0"])
 
 
 class TestCongestionGate(unittest.TestCase):

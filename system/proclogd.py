@@ -339,7 +339,12 @@ def main() -> NoReturn:
   # (core 4 in 33 more) and its smaps bursts filled that core (p95 98%),
   # competing for cache/memory bandwidth with the UI and plannerd. Same
   # little-core set athenad and uploader already use.
-  set_core_affinity([0, 1, 2, 3])
+  try:
+    set_core_affinity([0, 1, 2, 3])
+  except (OSError, ValueError):
+    # diagnostics must never die for a pinning failure: losing procLog
+    # would cost more than running unpinned (2026-12-11 crew review)
+    cloudlog.exception("proclogd: set_core_affinity failed, running unpinned")
   pm = messaging.PubMaster(['procLog'])
   rk = Ratekeeper(0.5)
   while True:
