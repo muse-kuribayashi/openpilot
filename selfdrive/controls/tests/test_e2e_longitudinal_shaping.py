@@ -19,6 +19,7 @@ from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (LEAD_RESC
                                                                        LAUNCH_CEIL_VALS,
                                                                        LAUNCH_MAX_V,
                                                                        LAUNCH_WINDOW_S,
+                                                                       LEAD_RESCUE_BUILDUP_TAU_SCALE,
                                                                        ONSET_JERK_DOWN,
                                                                        ONSET_PLATEAU_LEVEL,
                                                                        ONSET_RELEASE_JERK,
@@ -655,6 +656,40 @@ class TestFreeAccelBuildup(unittest.TestCase):
     shaper = FreeAccelBuildup()
     shaper.track(0.5)
     self.assertEqual(shaper.update(0.5, 14.0, self.DT), 0.5)
+
+  def test_lead_rescue_tau_scale_is_half(self):
+    # 2026-12-11 measured hesitation fix: lead-present rescue only
+    self.assertEqual(LEAD_RESCUE_BUILDUP_TAU_SCALE, 0.5)
+
+  def test_scaled_step_response_matches_half_tau(self):
+    import math
+    for v_ego, tau in zip(BUILDUP_TAU_BP, BUILDUP_TAU_VALS):
+      shaper = FreeAccelBuildup()
+      out = [shaper.update(1.0, v_ego, self.DT, tau_scale=LEAD_RESCUE_BUILDUP_TAU_SCALE)
+             for _ in range(int(8.0 / self.DT))]
+      t50 = next(i * self.DT for i, x in enumerate(out) if x >= 0.5)
+      t90 = next(i * self.DT for i, x in enumerate(out) if x >= 0.9)
+      self.assertAlmostEqual(t50, tau * 0.5 * math.log(2), delta=self.DT)
+      self.assertAlmostEqual(t90, tau * 0.5 * math.log(10), delta=self.DT)
+      # never above the command, monotone rise
+      self.assertLessEqual(max(out), 1.0)
+      for a, b in zip(out, out[1:]):
+        self.assertLessEqual(a, b + 1e-12)
+
+  def test_default_scale_is_bit_identical_to_explicit_one(self):
+    # the no-lead profile must not move by a single bit
+    a, b = FreeAccelBuildup(), FreeAccelBuildup()
+    for i in range(400):
+      cmd = 0.6 if i % 97 < 60 else -0.2
+      v = 2.0 + (i % 29)
+      self.assertEqual(a.update(cmd, v, self.DT), b.update(cmd, v, self.DT, tau_scale=1.0))
+
+  def test_scaled_downward_move_still_instant(self):
+    shaper = FreeAccelBuildup()
+    for _ in range(40):
+      shaper.update(1.0, 14.0, self.DT, tau_scale=LEAD_RESCUE_BUILDUP_TAU_SCALE)
+    self.assertEqual(shaper.update(0.1, 14.0, self.DT, tau_scale=LEAD_RESCUE_BUILDUP_TAU_SCALE), 0.1)
+    self.assertEqual(shaper.update(-1.5, 14.0, self.DT, tau_scale=LEAD_RESCUE_BUILDUP_TAU_SCALE), -1.5)
 
 
 class TestCongestionGate(unittest.TestCase):

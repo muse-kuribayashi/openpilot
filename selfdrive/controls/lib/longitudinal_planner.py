@@ -19,7 +19,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.sunnypilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlannerSP
 from openpilot.selfdrive.controls.lib.e2e_longitudinal_shaping import (LAUNCH_ARM_MAX_V, LAUNCH_WINDOW_S,
   BrakeOnsetShaper, CongestionSyncShaping, FreeAccelBuildup, StopApproachShaper, apply_closing_gain, apply_launch_floor, blend_rescue_active, launch_floor_active,
-  BlendRescueGate, LEAD_RESCUE_ACCEL_CAP)
+  BlendRescueGate, LEAD_RESCUE_ACCEL_CAP, LEAD_RESCUE_BUILDUP_TAU_SCALE)
 
 A_CRUISE_MAX_VALS = [0.7, 0.75, 0.65, 0.5]  # local mod (2026-12-04): low-speed accel cap lowered further (was [1.15, 0.9, 0.65, 0.5] from 2026-12-02) to soften repeated strong launches in congestion follow; rejoins previous values at 25 m/s and above
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
@@ -418,10 +418,16 @@ class LongitudinalPlanner(LongitudinalPlannerSP):
       # every lead dropout collapse the command to the shadow's
       # coasting level and every reappearance step it back. Downward
       # moves still pass instantly, so braking is never delayed.
+      # local mod (2026-12-11): a lead-present rescue rise uses half
+      # the no-lead tau (LEAD_RESCUE_BUILDUP_TAU_SCALE - measured
+      # hesitation, see e2e_longitudinal_shaping.py). lead_rescue
+      # implies a lead is present, so the two gate arms are mutually
+      # exclusive and the no-lead profile keeps tau_scale=1.0 exactly.
       if ((not lead_one.status and v_ego >= 2.0 and v_cruise - v_ego >= 0.5)
           or (lead_rescue and v_ego >= 3.0)) \
           and self.output_a_target > 0.0 and not self.output_should_stop:
-        self.output_a_target = self.free_accel_buildup.update(self.output_a_target, v_ego, self.dt)
+        tau_scale = LEAD_RESCUE_BUILDUP_TAU_SCALE if lead_rescue else 1.0
+        self.output_a_target = self.free_accel_buildup.update(self.output_a_target, v_ego, self.dt, tau_scale=tau_scale)
       else:
         self.free_accel_buildup.track(self.output_a_target)
 

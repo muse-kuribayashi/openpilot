@@ -486,6 +486,20 @@ class StopApproachShaper:
 # untouched: this shapes the approach to the level, never the level.
 BUILDUP_TAU_BP = [3.0, 8.5, 14.0, 20.0]        # [m/s]
 BUILDUP_TAU_VALS = [0.45, 0.75, 1.15, 1.15]    # [s]
+# Lead-present rescue scale (2026-12-11, drive-20261211/ANALYSIS.md
+# sections 4/7). The table above is Mo's measured NO-LEAD free-accel
+# profile; applying it unchanged to a lead-present rescue (2026-12-10)
+# removed the rescue step but also stacked a second lag on top of the
+# MPC's own rise: in 9 measured pullaway events (route 63) the MPC
+# alone reached +0.2 m/s^2 in a median 1.30 s, the final command in
+# 2.75 s (p75 4.90 s) - the hesitation Mo reported. Open-loop replay
+# of the recorded chain with tau halved for lead-present rescue only
+# gives +0.2 in a median 2.05 s (p75 2.45 s) with command steps
+# >0.15 m/s^2 essentially unchanged (7 -> 8), while removing the
+# build-up entirely brings the steps back (22, jerk p95 x2). The
+# no-lead profile, ceiling, rescue cap, closing gain and every
+# downward/braking move are untouched.
+LEAD_RESCUE_BUILDUP_TAU_SCALE = 0.5
 
 
 def buildup_tau(v_ego):
@@ -505,11 +519,11 @@ class FreeAccelBuildup:
   def __init__(self):
     self.x = 0.0
 
-  def update(self, a_cmd, v_ego, dt):
+  def update(self, a_cmd, v_ego, dt, tau_scale=1.0):
     if a_cmd <= self.x:
       self.x = a_cmd
     else:
-      tau = buildup_tau(v_ego)
+      tau = buildup_tau(v_ego) * tau_scale
       self.x += (a_cmd - self.x) * (1.0 - math.exp(-dt / tau))
     return self.x
 
