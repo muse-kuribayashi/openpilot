@@ -107,6 +107,23 @@ class TestE2eLateralShaping(unittest.TestCase):
     # after the settle expires the damping is active again
     self.assertLess(np.max(np.abs(outs[200:])), 0.85 * 2.0e-4)
 
+  def test_no_step_at_settle_expiry(self):
+    # a command that moved during the freeze must not produce a one-frame
+    # step when the damping re-engages: the split filter re-seeds on the
+    # live command while disengaged (2026-12-12 routes 6c-70 measured
+    # stale-residue steps up to 6.97e-4 1/m at settle expiry)
+    state = initial_state()
+    state, _ = run(state, np.zeros(600))
+    # driver steers: command ramps to a new level during freeze + settle
+    state, outs_f = run(state, np.linspace(0.0, 5.0e-4, 300), frozen=True)
+    state, outs = run(state, np.full(400, 5.0e-4), frozen=False)
+    self.assertLess(np.max(np.abs(np.diff(np.r_[outs_f[-1], outs]))), 1.0e-6)
+    # and the damping still acts on new fast content afterwards
+    t = np.arange(0, 10, DT)
+    ks = 5.0e-4 + 2.0e-4 * np.sin(2 * math.pi * 2.0 * t)
+    _, outs2 = run(state, ks)
+    self.assertLess(np.max(np.abs(outs2[500:] - 5.0e-4)), 0.8 * 2.0e-4)
+
 
 class TestE2eCentrePull(unittest.TestCase):
   # 2026-12-10 small-authority PD pull (route 61: the round-4 pull was

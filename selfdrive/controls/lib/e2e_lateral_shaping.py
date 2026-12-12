@@ -287,6 +287,16 @@ def e2e_lateral_update(state, kappa_in, dev, centre, pull_ok, frozen, dt):
 
   # Fast-component damping: split the command, scale only the fast residue.
   kappa_lp += (kappa_in - kappa_lp) * (1.0 - math.exp(-dt / LP_TAU))
+  if frozen_eff:
+    # While the damping is disengaged (driver steering / lane change and
+    # the settle after it), keep the split filter on the live command.
+    # Otherwise kappa_lp lags kappa_in through the freeze and the alpha
+    # switch at settle expiry applies that stale residue in one 10 ms
+    # frame, downstream of clip_curvature's rate limit (measured
+    # 2026-12-12, routes 6c-70: steps up to 6.97e-4 1/m, 1.16x the clip
+    # frame limit, with PID torque jumping e.g. +0.04 -> -1.00).
+    # The pull already re-seeds its filter the same way when frozen.
+    kappa_lp = kappa_in
   alpha = 1.0 if frozen_eff else 1.0 - (1.0 - ALPHA_MIN) * fade
   kappa_out = kappa_lp + alpha * (kappa_in - kappa_lp)
 
