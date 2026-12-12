@@ -172,7 +172,11 @@ PULL_PD_FADE_LO = 1.3e-3     # [1/m] PD pull fully open at/below this smoothed |
 def initial_state():
   # (abs_curv_smooth, kappa_lp, settle_timer, pull_state)
   # pull_state = (lp1, lp2, env, centre_mean, centre_var, centre_stable, bias_out)
-  return (0.0, 0.0, 0.0, (0.0, 0.0, 0.0, 0.0, 0.0, True, 0.0))
+  # abs_curv_smooth = NaN marks the damping filters unseeded: controlsd
+  # resets to this state on every gate-closed frame (and boots from it),
+  # so e2e_lateral_update seeds them on the live command on the first
+  # gate-open frame instead of stepping toward zero (see there).
+  return (float('nan'), 0.0, 0.0, (0.0, 0.0, 0.0, 0.0, 0.0, True, 0.0))
 
 
 def _interp_y(xs, ys, xq):
@@ -275,6 +279,17 @@ def e2e_lateral_update(state, kappa_in, dev, centre, pull_ok, frozen, dt):
     after; the pull bias is cut immediately and its envelope zeroed.
   Returns (new_state, kappa_out)."""
   abs_curv_smooth, kappa_lp, settle_timer, pull_state = state
+
+  if not math.isfinite(abs_curv_smooth):
+    # First frame after a reset (the Experimental/DEC gate opening, or
+    # boot): seed the split filter and the fade smoothing on the live
+    # command, the same re-seed the freeze path below does. kappa_in is
+    # already clip_curvature-limited against the previous (raw) command,
+    # so the old zero state - first output ~0.556x the input, fade wide
+    # open even in a tight curve - was a step downstream of that rate
+    # limit. The pull state stays zeroed: its envelope ramps in from 0.
+    abs_curv_smooth = abs(kappa_in)
+    kappa_lp = kappa_in
 
   abs_curv_smooth += (abs(kappa_in) - abs_curv_smooth) * (1.0 - math.exp(-dt / CURV_SMOOTH_TAU))
   fade = min(max((FADE_HI - abs_curv_smooth) / (FADE_HI - FADE_LO), 0.0), 1.0)

@@ -172,5 +172,74 @@ class TestE2eCentrePull(unittest.TestCase):
       self.assertAlmostEqual(outs[-1], k_tight, delta=1.0e-9)
 
 
+class TestE2eGateOpenEdge(unittest.TestCase):
+  # controlsd resets this state on every frame the Experimental/DEC gate
+  # is closed (and starts from it at boot), so the first gate-open frame
+  # always sees initial_state(). That frame must not step: the input is
+  # already clip_curvature-limited against the previous (raw) command,
+  # so any attenuation here is a step downstream of the rate limit.
+  # Unseeded, the zero state passed only ~0.556x the input on frame one.
+  def test_gate_open_first_frame_no_step(self):
+    for k in (5.0e-4, -5.0e-4, 1.35e-3, -3.0e-3):
+      state, outs = run(initial_state(), [k], guard_ok=False)
+      self.assertAlmostEqual(outs[0], k, delta=1.0e-12)
+      self.assertAlmostEqual(state[0], abs(k), delta=1.0e-12)  # abs_curv_smooth
+      self.assertAlmostEqual(state[1], k, delta=1.0e-12)       # kappa_lp
+
+  def test_gate_open_then_sign_reversal_matches_converged(self):
+    # Seeding must leave no memory of zero: one frame after the gate
+    # opens on a steady command, a sign reversal (and everything after)
+    # behaves exactly as it would had the shaping been running all along.
+    k = 5.0e-4
+    t = np.arange(0, 10, DT)
+    after = np.r_[np.full(200, -k), -k + 2.0e-4 * np.sin(2 * math.pi * 0.5 * t)]
+    state_new, _ = run(initial_state(), [k], guard_ok=False)
+    state_old, _ = run(initial_state(), np.full(3000, k), guard_ok=False)
+    _, outs_new = run(state_new, after, guard_ok=False)
+    _, outs_old = run(state_old, after, guard_ok=False)
+    np.testing.assert_allclose(outs_new, outs_old, atol=1.0e-12)
+
+  def test_gate_flicker_never_attenuates(self):
+    # Gate toggling every frame (reset between frames, as controlsd
+    # does while closed): every open frame passes its input exactly.
+    for k in np.linspace(-8.0e-4, 8.0e-4, 81):
+      _, outs = run(initial_state(), [k], guard_ok=False)
+      self.assertAlmostEqual(outs[0], k, delta=1.0e-12)
+
+  def test_gate_open_fade_midrange_is_live_immediately(self):
+    # At the fade midpoint the damping must act with the mid fade from
+    # the first frames, not the straight-line alpha of a zeroed
+    # abs_curv_smooth: a +2e-4 step passes 0.779x (measured).
+    k = 1.35e-3  # (FADE_LO + FADE_HI) / 2
+    state, outs = run(initial_state(), [k], guard_ok=False)
+    self.assertAlmostEqual(outs[0], k, delta=1.0e-12)
+    _, outs = run(state, [k + 2.0e-4], guard_ok=False)
+    self.assertGreater((outs[0] - k) / 2.0e-4, 0.75)
+    self.assertLess((outs[0] - k) / 2.0e-4, 0.80)
+
+  def test_gate_open_in_tight_curve_pull_stays_zero(self):
+    # Opening at/above FADE_HI: the seeded abs_curv_smooth keeps the PD
+    # fade shut from frame one (unseeded, dev=0.40 leaked at most
+    # 5.3e-6 1/m of bias over the first 0.54 s - small; the step this
+    # test mainly pins is the damping's), and the command is exact.
+    _, outs = run(initial_state(), np.full(300, 3.0e-3), dev=0.40, centre=-0.40)
+    np.testing.assert_allclose(outs, 3.0e-3, atol=1.0e-12)
+
+  def test_pd_bias_freeze_return_has_no_step(self):
+    # Regression guard (passes with or without the gate-edge seeding):
+    # with a PD bias established, a freeze cuts it, and the settle
+    # expiry must not step - the bias only ramps back in over its
+    # envelope. Freeze *start* is deliberately not asserted here: in
+    # controlsd the frozen frame's input is clip_curvature-limited
+    # against the previous shaped output, an invariant this pure
+    # function cannot see.
+    state, outs = run(initial_state(), np.zeros(2000), dev=0.40, centre=-0.40)
+    self.assertLess(outs[-1], -5.0e-5)  # bias really established
+    state, outs_f = run(state, np.linspace(0.0, 5.0e-4, 300), dev=0.40, centre=-0.40, frozen=True)
+    _, outs = run(state, np.full(1500, 5.0e-4), dev=0.40, centre=-0.40)
+    self.assertLess(np.max(np.abs(np.diff(np.r_[outs_f[-1], outs]))), 1.0e-6)
+    self.assertLess(outs[-1], 5.0e-4 - 5.0e-5)  # and the bias does come back
+
+
 if __name__ == "__main__":
   unittest.main()
