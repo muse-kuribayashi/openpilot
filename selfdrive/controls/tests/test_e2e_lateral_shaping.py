@@ -4,6 +4,7 @@ import unittest
 
 import numpy as np
 
+from openpilot.selfdrive.controls.lib.drive_helpers import MAX_LATERAL_ACCEL_NO_ROLL, MAX_LATERAL_JERK, CurvatureClip, clip_curvature
 from openpilot.selfdrive.controls.lib.e2e_lateral_shaping import (FADE_HI, PULL_CAP, PULL_DEADBAND,
                                                                   PULL_LOOKAHEAD, PULL_PD_CAP, PULL_PD_DEADBAND, PULL_PD_FADE_LO, PULL_PD_KP, SETTLE_TIME,
                                                                   e2e_lateral_update, initial_state)
@@ -239,6 +240,115 @@ class TestE2eGateOpenEdge(unittest.TestCase):
     _, outs = run(state, np.full(1500, 5.0e-4), dev=0.40, centre=-0.40)
     self.assertLess(np.max(np.abs(np.diff(np.r_[outs_f[-1], outs]))), 1.0e-6)
     self.assertLess(outs[-1], 5.0e-4 - 5.0e-5)  # and the bias does come back
+
+
+def run_clip_loop(v, targets, dev=0.0, pull_ok=False, frozens=None, legacy=False, shaping=True):
+  # controlsd's wiring at 100 Hz: CurvatureClip, then the shaping
+  # downstream. legacy=True replays the pre-2026-12-14 wiring (the shaped
+  # command fed back as the clip's previous value) as a reference for the
+  # paths that must stay bit-identical; shaping=False is the classic path.
+  state = initial_state()
+  clip = CurvatureClip()
+  desired = 0.0
+  rows = []
+  for i, target in enumerate(targets):
+    if legacy:
+      clipped, _ = clip_curvature(v, desired, target, 0.0)
+    else:
+      clipped, _ = clip.update(v, target, 0.0)
+    desired = clipped
+    if shaping:
+      frozen = False if frozens is None else bool(frozens[i])
+      state, desired = e2e_lateral_update(state, clipped, dev, -dev, pull_ok, frozen, DT)
+    rows.append((target, clipped, desired))
+  return np.array(rows)
+
+
+class TestClipShapingLoop(unittest.TestCase):
+  # 2026-12-14: the rate limit's previous value used to be the previous
+  # shaped command, so the damping lag and the centre-pull bias (both
+  # downstream) re-consumed the 10 ms jerk allowance every frame and the
+  # command stuck for seconds once the limit touched (24% of the clean
+  # >=60 km/h gentle-curve time that day, longest 4.1 s, while the model
+  # target alone never reached the limit). CurvatureClip holds the clip's
+  # own output instead. These tests close the loop the shaping-only tests
+  # above cannot see; the ramp cases fail by 5-17e-4 1/m of clip gap under
+  # the legacy wiring.
+
+  def test_pull_bias_does_not_stick_the_rate_limit(self):
+    # 82 km/h, an established opposing pull bias (~0.9e-4 1/m), then the
+    # model target ramps at 3e-4/s - well inside the designed slew, so
+    # the clip must pass it exactly, both signs.
+    v = 82.0 / 3.6
+    for s in (1.0, -1.0):
+      targets = np.r_[np.zeros(1000), s * np.minimum(np.arange(1, 801) * DT * 3.0e-4, 1.8e-3)]
+      rows = run_clip_loop(v, targets, dev=s * 0.52, pull_ok=True)
+      self.assertLess(np.max(np.abs(rows[:, 0] - rows[:, 1])), 1.0e-12)
+      # the pull really was established and opposing
+      self.assertLess(s * rows[999, 2], -5.0e-5)
+
+  def test_damping_lag_alone_does_not_stick_the_rate_limit(self):
+    # 90 km/h, no pull: the damping lag alone used to hold the clip
+    # 5.4e-4 1/m behind a 4e-4/s ramp for seconds.
+    v = 90.0 / 3.6
+    targets = np.minimum(np.arange(1, 801) * DT * 4.0e-4, 1.5e-3)
+    rows = run_clip_loop(v, targets)
+    self.assertLess(np.max(np.abs(rows[:, 0] - rows[:, 1])), 1.0e-12)
+
+  def test_clip_still_limits_a_real_step(self):
+    # The separation must not weaken the limit itself: a huge step is
+    # still slew-limited frame by frame and acceleration-bounded, and
+    # the shaped command stays within the clip bound plus the pull cap
+    # (the range the old wiring could already reach).
+    v = 82.0 / 3.6
+    frame_limit = MAX_LATERAL_JERK / v ** 2 * DT
+    targets = np.r_[np.zeros(1000), np.full(3000, 5.0e-2)]
+    rows = run_clip_loop(v, targets, dev=0.52, pull_ok=True)
+    self.assertLessEqual(np.max(np.abs(np.diff(rows[:, 1]))), frame_limit + 1.0e-12)
+    self.assertLessEqual(np.max(np.abs(rows[:, 1])), MAX_LATERAL_ACCEL_NO_ROLL / v ** 2 + 1.0e-12)
+    self.assertLessEqual(np.max(np.abs(rows[:, 2])), MAX_LATERAL_ACCEL_NO_ROLL / v ** 2 + PULL_PD_CAP + 1.0e-12)
+    self.assertLessEqual(np.max(np.abs(np.diff(rows[:, 2]))), frame_limit + PULL_PD_CAP)
+
+  def test_classic_path_bit_identical(self):
+    # Nothing downstream (Experimental OFF / other cars): exactly the
+    # old wiring.
+    rng = np.random.default_rng(1)
+    targets = np.cumsum(rng.normal(0.0, 2.0e-4, 5000))
+    for v in (30.0 / 3.6, 90.0 / 3.6):
+      new = run_clip_loop(v, targets, shaping=False)
+      old = run_clip_loop(v, targets, shaping=False, legacy=True)
+      np.testing.assert_array_equal(new, old)
+
+  def test_low_speed_straight_bit_identical(self):
+    # The measured good low-speed behaviour must not move: below the pull
+    # band the allowance dwarfs the damping lag, so the loop is exact.
+    t = np.arange(0, 60, DT)
+    targets = 8.0e-4 * np.sin(2 * math.pi * 0.1 * t) + 3.0e-4 * np.sin(2 * math.pi * 0.5 * t)
+    for v in (30.0 / 3.6, 40.0 / 3.6):
+      np.testing.assert_array_equal(run_clip_loop(v, targets), run_clip_loop(v, targets, legacy=True))
+
+  def test_state_tracks_while_lateral_inactive(self):
+    # controlsd updates the clip every frame, lateral active or not
+    # (inactive target = current curvature): engaging afterwards cannot
+    # step past one frame's allowance, whatever the shaping last output.
+    v = 82.0 / 3.6
+    clip = CurvatureClip()
+    for target in np.linspace(0.0, 1.0e-3, 500):
+      clipped, _ = clip.update(v, target, 0.0)
+    self.assertAlmostEqual(clipped, 1.0e-3, delta=1.0e-12)
+    engaged, _ = clip.update(v, -2.0e-3, 0.0)
+    self.assertLessEqual(abs(engaged - clipped), MAX_LATERAL_JERK / v ** 2 * DT + 1.0e-12)
+
+  def test_freeze_and_return_keeps_clip_on_target(self):
+    # Driver intervention cuts the pull bias downstream; the clip state
+    # must stay on the raw target through freeze, settle and return.
+    v = 82.0 / 3.6
+    frozens = np.zeros(4000, dtype=bool)
+    frozens[2000:2300] = True
+    rows = run_clip_loop(v, np.full(4000, 5.0e-4), dev=0.52, pull_ok=True, frozens=frozens)
+    self.assertLess(np.max(np.abs(rows[100:, 0] - rows[100:, 1])), 1.0e-12)
+    frame_limit = MAX_LATERAL_JERK / v ** 2 * DT
+    self.assertLessEqual(np.max(np.abs(np.diff(rows[:, 2]))), frame_limit + PULL_PD_CAP)
 
 
 if __name__ == "__main__":

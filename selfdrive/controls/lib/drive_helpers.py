@@ -39,6 +39,30 @@ def clip_curvature(v_ego, prev_curvature, new_curvature, roll) -> tuple[float, b
   new_curvature, limited_max_curv = clamp(new_curvature, -MAX_CURVATURE, MAX_CURVATURE)
   return float(new_curvature), limited_accel or limited_max_curv
 
+class CurvatureClip:
+  # local mod (2026-12-14): clip_curvature with its previous value held
+  # as the clip's own state. controlsd used to feed the previous frame's
+  # final command back in, which on the N-BOX is the e2e lateral shaping
+  # output (damping lag + centre-pull bias + lane guard, all downstream
+  # of the clip). At highway speed that downstream offset is the order of
+  # the whole 10 ms jerk allowance (1.0e-4 1/m at 80 km/h, pull cap
+  # 1.5e-4), so once the rate limit touched, the shaping lag kept
+  # re-consuming the allowance and the command stuck for seconds at a
+  # small fraction of the designed slew (measured 2026-12-14: 24% of the
+  # clean >=60 km/h gentle-curve time rate-limited, longest 4.1 s, while
+  # the model target alone never reached the limit). The state here is
+  # updated with the clip's own output on every frame, whatever the
+  # downstream shaping, gates or lateral-active state do, so the limit
+  # only ever limits the raw command it was designed for. Constants and
+  # limits are clip_curvature's, unchanged; with nothing downstream
+  # (classic path, other cars) this is exactly the old wiring.
+  def __init__(self):
+    self.prev_curvature = 0.0
+
+  def update(self, v_ego, new_curvature, roll) -> tuple[float, bool]:
+    self.prev_curvature, limited = clip_curvature(v_ego, self.prev_curvature, new_curvature, roll)
+    return self.prev_curvature, limited
+
 
 def get_accel_from_plan(speeds, accels, t_idxs, action_t=DT_MDL, vEgoStopping=0.3):
   if len(speeds) == len(t_idxs):

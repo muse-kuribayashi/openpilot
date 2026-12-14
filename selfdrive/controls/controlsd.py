@@ -11,7 +11,7 @@ from openpilot.common.swaglog import cloudlog
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
-from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
+from openpilot.selfdrive.controls.lib.drive_helpers import CurvatureClip
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
@@ -54,6 +54,7 @@ class Controls(ControlsExt):
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
+    self.curvature_clip = CurvatureClip()  # rate-limit state, never fed the shaped command (see drive_helpers)
     self.e2e_lat_state = e2e_lat_initial_state()  # e2e lateral shaping state, N-BOX only
     self.e2e_lat_frame = 0
     self.e2e_guard_state = e2e_guard_initial_state()  # G2 lane-perception guard state, N-BOX only
@@ -194,7 +195,7 @@ class Controls(ControlsExt):
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
-    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
+    self.desired_curvature, curvature_limited = self.curvature_clip.update(CS.vEgo, new_desired_curvature, lp.roll)
     # local mod (2026-12-09): N-BOX only - e2e lateral shaping, active only
     # while Experimental Mode is on (see lib/e2e_lateral_shaping.py). The
     # classic path (Experimental Mode OFF) never enters here and keeps the
