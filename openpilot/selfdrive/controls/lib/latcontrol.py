@@ -19,6 +19,14 @@ class LatControl(ABC):
   def reset(self):
     self.sat_time = 0.
 
+  def reset_fault(self):
+    # non-finite guard only: also drop a possibly poisoned integrator.
+    # reset() stays as it was, so finite re-engage behaviour does not move
+    self.reset()
+    pid = getattr(self, "pid", None)
+    if pid is not None:
+      pid.reset()
+
   def _check_saturation(self, saturated, CS, steer_limited_by_safety, curvature_limited):
     # Saturated only if control output is not being limited by car torque/angle rate limits
     if (saturated or curvature_limited) and CS.vEgo > self.sat_check_min_speed and not steer_limited_by_safety and not CS.steeringPressed:

@@ -12,7 +12,7 @@ from openpilot.common.swaglog import cloudlog
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
-from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
+from openpilot.selfdrive.controls.lib.drive_helpers import guard_lateral_output, update_desired_curvature
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
@@ -46,6 +46,7 @@ class Controls:
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
+    self.curvature_fault = False
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
@@ -70,6 +71,17 @@ class Controls:
       device_motion = Pose.from_device_motion(self.sm['deviceMotion'])
       self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_motion)
 
+  def inactive_lateral_log(self):
+    # default (inactive) log of the type publish() expects, for fault cycles
+    # where the controller is not fed at all
+    if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
+      return log.ControlsState.LateralAngleState.new_message()
+    elif self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
+      return log.ControlsState.LateralCurvatureState.new_message()
+    elif self.CP.lateralTuning.which() == 'torque':
+      return log.ControlsState.LateralTorqueState.new_message()
+    return log.ControlsState.LateralPIDState.new_message()
+
   def state_control(self):
     CS = self.sm['carState']
 
@@ -82,12 +94,16 @@ class Controls:
     steer_angle_without_offset = math.radians(CS.steeringAngleDeg - lp.angleOffsetDeg)
     self.curvature = -self.VM.calc_curvature(steer_angle_without_offset, CS.vEgo, lp.roll)
 
-    # Update Torque Params
+    # Update Torque Params. Non-finite ones are not written to the controller;
+    # they go to the curvature guard below and latch its fault instead
+    torque_inputs = ()
     if isinstance(self.LaC, LatControlTorque):
       torque_params = self.sm['lateralTorqueParameters']
       if self.sm.all_checks(['lateralTorqueParameters']) and torque_params.useParams:
-        self.LaC.update_torque_parameters(torque_params.latAccelFactorFiltered, torque_params.latAccelOffsetFiltered,
-                                           torque_params.frictionCoefficientFiltered)
+        torque_inputs = (torque_params.latAccelFactorFiltered, torque_params.latAccelOffsetFiltered,
+                         torque_params.frictionCoefficientFiltered)
+        if all(math.isfinite(v) for v in torque_inputs):
+          self.LaC.update_torque_parameters(*torque_inputs)
 
     long_plan = self.sm['longitudinalPlan']
     model_v2 = self.sm['modelV2']
@@ -124,13 +140,35 @@ class Controls:
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
-    self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
+    curvature_fault_prev = self.curvature_fault
+    self.desired_curvature, curvature_limited, self.curvature_fault = \
+      update_desired_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll, self.curvature, lat_delay,
+                               self.sm['selfdriveState'].enabled, self.curvature_fault,
+                               lateral_inputs=(CS.steeringAngleDeg, lp.angleOffsetDeg, lp.stiffnessFactor, lp.steerRatio, *torque_inputs))
+    if self.curvature_fault and not curvature_fault_prev:
+      cloudlog.error(f"non-finite lateral inputs: vEgo={CS.vEgo} desired={self.desired_curvature} new={new_desired_curvature} roll={lp.roll} "
+                     f"curvature={self.curvature} latDelay={lat_delay} steeringAngleDeg={CS.steeringAngleDeg} vehicleParameters={lp.to_dict()}")
 
     actuators.curvature = self.desired_curvature
-    steer, lateral_output, lac_log = self.LaC.update(CC.latActive, CS, self.VM, lp,
-                                                     self.steer_limited_by_safety, self.desired_curvature,
-                                                     curvature_limited, lat_delay)
+    if self.curvature_fault:
+      # never steer on a frozen state, and never feed the controller the bad
+      # inputs (integrator, buffers, int(lat_delay)); the invalid controlsState
+      # in publish() makes selfdrived raise its existing commIssue soft
+      # disable / no entry
+      CC.latActive = False
+      self.LaC.reset_fault()
+      steer, lateral_output, lac_log = 0.0, 0.0, self.inactive_lateral_log()
+    else:
+      steer, lateral_output, lac_log = self.LaC.update(CC.latActive, CS, self.VM, lp,
+                                                       self.steer_limited_by_safety, self.desired_curvature,
+                                                       curvature_limited, lat_delay)
+      if CC.latActive:
+        steer, lateral_output, self.curvature_fault = guard_lateral_output(steer, lateral_output, self.curvature_fault)
+        if self.curvature_fault:
+          cloudlog.error("non-finite lateral output from checked inputs")
+          CC.latActive = False
+          self.LaC.reset_fault()
     actuators.torque = float(steer)
     if self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
       actuators.curvature = float(lateral_output)
@@ -189,7 +227,7 @@ class Controls:
 
     # controlsState
     dat = messaging.new_message('controlsState')
-    dat.valid = CS.canValid
+    dat.valid = CS.canValid and not self.curvature_fault
     cs = dat.controlsState
 
     cs.curvature = self.curvature
