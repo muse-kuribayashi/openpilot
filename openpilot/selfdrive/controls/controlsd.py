@@ -19,6 +19,9 @@ from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, S
 from openpilot.selfdrive.controls.lib.latcontrol_curvature import LatControlCurvature
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
+from openpilot.selfdrive.controls.lib.e2e_lateral_pull import centre_pull_update, initial_state as centre_pull_initial_state, \
+  path_deviation_and_guard as centre_pull_deviation_and_guard, PULL_MIN_SPEED as CENTRE_PULL_MIN_SPEED
+from openpilot.selfdrive.controls.lib.nbox_longitudinal import NBOX_CAR_FINGERPRINT
 from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
@@ -48,6 +51,10 @@ class Controls:
     self.desired_curvature = 0.0
     self.curvature_fault = False
 
+    self.centre_pull_state = centre_pull_initial_state()
+    self.centre_pull_frame = 0
+    self._centre_pull_enabled = False
+
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
 
@@ -70,6 +77,27 @@ class Controls:
     if self.sm.updated["deviceMotion"]:
       device_motion = Pose.from_device_motion(self.sm['deviceMotion'])
       self.calibrated_pose = self.pose_calibrator.build_calibrated_pose(device_motion)
+
+  def update_centre_pull(self, model_v2, CS, lat_active, standstill):
+    # Muse Pilot X (2026-12-18): band-limited centre-pull, ported alone
+    # from the current Muse Pilot's e2e lateral shaping (round 4); the
+    # math lives in lib/e2e_lateral_pull.py. Gate: N-BOX only and the
+    # opt-in param LatCenterPullEnabled (default "0"), refreshed every
+    # 100 frames like the current fork's shaping gates. With the gate
+    # closed, or lateral inactive, the state is reset and the desired
+    # curvature passes through untouched.
+    self.centre_pull_frame += 1
+    if self.centre_pull_frame % 100 == 1:
+      self._centre_pull_enabled = self.params.get_bool("LatCenterPullEnabled")
+    if not (self._centre_pull_enabled and self.CP.carFingerprint == NBOX_CAR_FINGERPRINT and lat_active):
+      self.centre_pull_state = centre_pull_initial_state()
+      return self.desired_curvature
+    dev, centre, guard_ok = centre_pull_deviation_and_guard(model_v2, lat_active, standstill, CS.vEgo)
+    frozen = CS.steeringPressed or model_v2.meta.laneChangeState != LaneChangeState.off
+    pull_ok = guard_ok and CS.vEgo >= CENTRE_PULL_MIN_SPEED
+    self.centre_pull_state, shaped = centre_pull_update(self.centre_pull_state, self.desired_curvature,
+                                                        dev, centre, pull_ok, frozen, DT_CTRL)
+    return shaped
 
   def inactive_lateral_log(self):
     # default (inactive) log of the type publish() expects, for fault cycles
@@ -149,6 +177,14 @@ class Controls:
     if self.curvature_fault and not curvature_fault_prev:
       cloudlog.error(f"non-finite lateral inputs: vEgo={CS.vEgo} desired={self.desired_curvature} new={new_desired_curvature} roll={lp.roll} "
                      f"curvature={self.curvature} latDelay={lat_delay} steeringAngleDeg={CS.steeringAngleDeg} vehicleParameters={lp.to_dict()}")
+
+    # Muse Pilot X: centre-pull topping (see update_centre_pull). Never
+    # runs on a fault cycle; the state is reset instead so a later clean
+    # engagement starts from zero bias.
+    if not self.curvature_fault:
+      self.desired_curvature = self.update_centre_pull(model_v2, CS, CC.latActive, standstill)
+    else:
+      self.centre_pull_state = centre_pull_initial_state()
 
     actuators.curvature = self.desired_curvature
     if self.curvature_fault:
