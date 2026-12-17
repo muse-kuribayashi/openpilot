@@ -17,6 +17,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.gps import get_gps_location_service
 
 from openpilot.selfdrive.car.car_events import CarEvents
+from openpilot.selfdrive.controls.lib.nbox_longitudinal import nbox_openpilot_longitudinal
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.events import Events, ET
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
@@ -127,6 +128,12 @@ class SelfdriveD:
     self.logged_comm_issue = None
     self.not_running_prev = None
     self.personality = self._personality_param = self.params.get("LongitudinalPersonality", return_default=True)
+    # Muse Pilot X: N-BOX openpilot longitudinal is always relaxed, locked here
+    # at the source so MPC weights, accel boost and HUD bars agree. The saved
+    # parameter is left alone; stock ACC and other cars are unaffected.
+    self._nbox_relaxed_locked = nbox_openpilot_longitudinal(self.CP)
+    if self._nbox_relaxed_locked:
+      self.personality = log.LongitudinalPersonality.relaxed
     self.recalibrating_seen = False
     self.startup_cruise_checked = False
     self.dm_lockout_set = False
@@ -467,8 +474,11 @@ class SelfdriveD:
       if self.sm['modelV2'].frameDropPerc > 1 and not big_model_settling:
         self.events.add(EventName.modeldLagging)
 
+    self.update_personality_button(CS)
+
+  def update_personality_button(self, CS):
     # Decrement personality on distance button press
-    if self.CP.openpilotLongitudinalControl:
+    if self.CP.openpilotLongitudinalControl and not self._nbox_relaxed_locked:
       if any(not be.pressed and be.type == ButtonType.gapAdjustCruise for be in CS.buttonEvents):
         self.personality = (self.personality - 1) % 3
         self.params.put('LongitudinalPersonality', self.personality)
@@ -582,9 +592,10 @@ class SelfdriveD:
       self.is_metric = self.params.get_bool("IsMetric")
       self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
-      personality = self.params.get("LongitudinalPersonality", return_default=True)
-      if personality != self._personality_param:
-        self.personality = self._personality_param = personality
+      if not self._nbox_relaxed_locked:
+        personality = self.params.get("LongitudinalPersonality", return_default=True)
+        if personality != self._personality_param:
+          self.personality = self._personality_param = personality
       time.sleep(0.1)
 
   def run(self):
