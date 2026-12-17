@@ -108,9 +108,11 @@ class SelfdriveD:
 
     car_recognized = self.CP.brand != 'mock'
 
-    # cleanup old params
-    if not self.CP.alphaLongitudinalAvailable:
-      self.params.remove("AlphaLongitudinalEnabled")
+    # NOTE (Muse Pilot X): do not clean up AlphaLongitudinalEnabled here.
+    # The CarParams read at this point is the persisted copy, which can be
+    # stale (e.g. written by a previous build where alpha longitudinal was
+    # unavailable) because card may not have published fresh CarParams yet.
+    # Only card, which freshly computes CarParams, clears the setting.
 
     self.CS_prev = car.CarState.new_message()
     self.AM = AlertManager()

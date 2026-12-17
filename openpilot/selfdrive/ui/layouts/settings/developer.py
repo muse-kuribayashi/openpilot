@@ -124,8 +124,11 @@ class DeveloperLayout(Widget):
     if ui_state.CP is not None:
       alpha_avail = ui_state.CP.alphaLongitudinalAvailable
       if not alpha_avail or self._is_release:
+        # Muse Pilot X: only hide the toggle here. ui_state.CP comes from the
+        # persisted CarParamsPersistent, which can be stale after an update;
+        # removing the param here could wipe a valid setting. Only card,
+        # which freshly computes CarParams, clears it.
         self._alpha_long_toggle.set_visible(False)
-        self._params.remove("AlphaLongitudinalEnabled")
       else:
         self._alpha_long_toggle.set_visible(True)
 

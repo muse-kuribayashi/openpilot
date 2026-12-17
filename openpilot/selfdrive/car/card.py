@@ -150,6 +150,21 @@ class Car:
     self.params.put("CarParamsCache", cp_bytes)
     self.params.put("CarParamsPersistent", cp_bytes)
 
+    # Muse Pilot X: only card may clear the alpha longitudinal setting, since
+    # it is the only place that freshly computes CarParams on every startup.
+    # selfdrived and the UI only ever see possibly-stale copies (persisted
+    # CarParams / CarParamsPersistent from a previous build) and must not
+    # remove it, otherwise a valid setting is wiped on the first boot after
+    # an update. This runs after the fresh CarParams above are written and
+    # after AlphaLongitudinalEnabled was already read for this drive, so it
+    # does not change this drive's behavior, only the stored value.
+    # Only clear when the car was positively recognized: a failed fingerprint
+    # (mock fallback, e.g. transient CAN trouble) must never be mistaken for
+    # "alpha longitudinal unavailable".
+    car_recognized = self.CP.brand != "mock" and self.CP.carFingerprint != "MOCK"
+    if car_recognized and not self.CP.alphaLongitudinalAvailable:
+      self.params.remove("AlphaLongitudinalEnabled")
+
     self.v_cruise_helper = VCruiseHelper(self.CP)
 
     self.is_metric = self.params.get_bool("IsMetric")
