@@ -11,7 +11,7 @@ from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.controls.lib.nbox_longitudinal import NBOX_T_FOLLOW, nbox_openpilot_longitudinal
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource, MPC_SOURCES, get_safe_obstacle_distance
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
@@ -123,6 +123,26 @@ class LongitudinalPlanner:
 
     output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
+
+    # Muse Pilot X (N-BOX openpilot longitudinal only, candidate L1): the
+    # deterministic should_stop gate (v_ego < 0.3 m/s) can be unreachable at
+    # creep speeds, because the plan's own decel demand saturates around
+    # -0.14 m/s^2 there and the car settles above the gate, so the stopping
+    # state's hold ramp (stopAccel) never engages while the gap keeps
+    # shrinking (measured 2026-12-18: v ~0.39 m/s, command -0.14..-0.33,
+    # stopping state for 4 samples in the whole drive). When the MPC is
+    # following a lead that has essentially stopped, the car is already
+    # inside the desired stopping envelope and the plan still asks for
+    # decel, declare the stop so the existing stopping profile holds the
+    # car. No safety limit changes; this only reaches the designed hold
+    # state in the regime it was built for. Clears as soon as the lead
+    # moves again (vLead >= 0.3), so stop-and-go resume is unchanged.
+    if not self.output_should_stop and nbox_openpilot_longitudinal(self.CP) and self.mpc.source in MPC_SOURCES:
+      lead = (sm['radarState'].leadOne, sm['radarState'].leadTwo)[MPC_SOURCES.index(self.mpc.source)]
+      if (lead.present and lead.vLead < 0.3 and v_ego < 0.6 and output_a_target < 0.0
+          and self.mpc.params[0, 2] < get_safe_obstacle_distance(v_ego, t_follow)):
+        self.output_should_stop = True
+
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
