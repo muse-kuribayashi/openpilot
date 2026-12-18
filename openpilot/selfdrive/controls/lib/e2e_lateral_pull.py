@@ -16,7 +16,8 @@ import math
 # the 10 m lookahead, a centre-stability gate (an unstable perceived
 # centre disables the pull and cuts the applied bias at once), a slew
 # limit on the applied bias, and the caller's gates (lane guard ok,
-# v >= 80 km/h, no driver steering / lane change) bound it further.
+# v >= PULL_MIN_SPEED with the authority ramped up to full at
+# PULL_FULL_SPEED, no driver steering / lane change) bound it further.
 # The bias is added to the desired curvature after
 # update_desired_curvature, exactly where the current fork adds its
 # shaping after clip_curvature; every downstream limit (lateral
@@ -44,7 +45,12 @@ CENTRE_STD_MAX = 0.18        # [m] centre EW std above this disables the pull (E
 CENTRE_STD_REENABLE = 0.15   # [m] centre EW std below this re-enables it (normal driving: <= 0.14)
 PULL_ENV_IN_TAU = 10.0       # [s] pull envelope ramp-in
 PULL_ENV_OUT_TAU = 2.0       # [s] pull envelope ramp-out
-PULL_MIN_SPEED = 80.0 / 3.6  # [m/s] the pull acts only at/above this speed (highway band)
+PULL_MIN_SPEED = 50.0 / 3.6  # [m/s] the pull's gate opens at/above this speed (widened 2026-12-19, plan D)
+PULL_FULL_SPEED = 80.0 / 3.6  # [m/s] at/above this speed the pull has full authority, exactly as before;
+                             # between PULL_MIN_SPEED and here the authority ramps linearly from 0
+                             # (the 50-80 km/h band was where the current fork's counterfactual
+                             # showed the pull swinging to its cap, so it enters with reduced,
+                             # speed-proportional authority instead of the full step)
 PULL_SLEW = 2.5e-4           # [1/m/s] slew-rate limit of the applied pull bias while active
 PULL_SLEW_OUT = 1.0e-3       # [1/m/s] faster unwind while the gate is closed (see e2e_pull_update)
 
@@ -168,7 +174,7 @@ def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt):
     out += min(max(target - out, -step), step)
   return (lp1, lp2, env, c_mean, c_var, stable, out), out
 
-def centre_pull_update(state, kappa_in, dev, centre, pull_ok, frozen, dt):
+def centre_pull_update(state, kappa_in, dev, centre, pull_ok, frozen, dt, v_ego=None):
   """One step of the centre-pull alone. Mirrors the pull half of the
   current fork's e2e_lateral_update: the curvature fade and the freeze
   settle are computed exactly as there, then e2e_pull_update produces
@@ -181,11 +187,19 @@ def centre_pull_update(state, kappa_in, dev, centre, pull_ok, frozen, dt):
   frozen: driver steering or lane change - the applied bias is cut
     immediately, the envelope zeroed, and the pull stays off for
     SETTLE_TIME afterwards.
+  v_ego: ego speed [m/s] for the speed-authority ramp (plan D,
+    2026-12-19). The ramp multiplies the curvature fade, so it throttles
+    both the learning rate and the applied bias through the existing
+    path - no new action route. v_ego=None (the default) means a ramp
+    of exactly 1.0, bit-identical to the pre-widening behaviour; at
+    v >= PULL_FULL_SPEED the ramp is also exactly 1.0.
   Returns (new_state, kappa_out)."""
   abs_curv_smooth, settle_timer, pull_state = state
 
   abs_curv_smooth += (abs(kappa_in) - abs_curv_smooth) * (1.0 - math.exp(-dt / CURV_SMOOTH_TAU))
   fade = min(max((FADE_HI - abs_curv_smooth) / (FADE_HI - FADE_LO), 0.0), 1.0)
+  if v_ego is not None:
+    fade *= min(max((v_ego - PULL_MIN_SPEED) / (PULL_FULL_SPEED - PULL_MIN_SPEED), 0.0), 1.0)
 
   if frozen:
     settle_timer = SETTLE_TIME

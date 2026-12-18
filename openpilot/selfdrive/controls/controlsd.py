@@ -96,7 +96,7 @@ class Controls:
     frozen = CS.steeringPressed or model_v2.meta.laneChangeState != LaneChangeState.off
     pull_ok = guard_ok and CS.vEgo >= CENTRE_PULL_MIN_SPEED
     self.centre_pull_state, shaped = centre_pull_update(self.centre_pull_state, self.desired_curvature,
-                                                        dev, centre, pull_ok, frozen, DT_CTRL)
+                                                        dev, centre, pull_ok, frozen, DT_CTRL, CS.vEgo)
     return shaped
 
   def inactive_lateral_log(self):

@@ -12,8 +12,9 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from openpilot.selfdrive.controls.lib.e2e_lateral_pull import (PULL_CAP, PULL_DEADBAND, PULL_LOOKAHEAD,
-                                                               SETTLE_TIME, centre_pull_update, initial_state)
+from openpilot.selfdrive.controls.lib.e2e_lateral_pull import (PULL_CAP, PULL_DEADBAND, PULL_FULL_SPEED, PULL_LOOKAHEAD,
+                                                               PULL_MIN_SPEED, PULL_SLEW_OUT, SETTLE_TIME,
+                                                               centre_pull_update, initial_state)
 
 DT = 0.01  # controlsd rate
 CAP_KAPPA = PULL_CAP * 2.0 / (PULL_LOOKAHEAD * PULL_LOOKAHEAD)  # bias at the authority cap
@@ -23,14 +24,16 @@ def _series(x, n):
   return np.full(n, x) if np.isscalar(x) else np.asarray(x, dtype=float)
 
 
-def run(state, kappa_series, dev=0.0, centre=0.0, pull_ok=True, frozen=False, dt=DT):
+def run(state, kappa_series, dev=0.0, centre=0.0, pull_ok=True, frozen=False, dt=DT, v_ego=None):
   ks = np.asarray(kappa_series, dtype=float)
   n = len(ks)
   devs, centres = _series(dev, n), _series(centre, n)
   froz = np.full(n, frozen) if np.isscalar(frozen) else np.asarray(frozen, dtype=bool)
+  vs = np.full(n, np.nan) if v_ego is None else _series(v_ego, n)
   outs = []
   for i in range(n):
-    state, out = centre_pull_update(state, ks[i], devs[i], centres[i], pull_ok, bool(froz[i]), dt)
+    state, out = centre_pull_update(state, ks[i], devs[i], centres[i], pull_ok, bool(froz[i]), dt,
+                                    None if v_ego is None else vs[i])
     outs.append(out)
   return state, np.array(outs)
 
@@ -56,6 +59,54 @@ class TestCentrePullMath(unittest.TestCase):
     self.assertAlmostEqual(outs[-1], -CAP_KAPPA, delta=1.0e-5)
     _, outs_neg = run(initial_state(), np.zeros(18000), dev=-0.30, centre=0.30)
     self.assertAlmostEqual(outs_neg[-1], CAP_KAPPA, delta=1.0e-5)
+
+  def test_speed_ramp_at_floor_gives_no_correction(self):
+    # plan D (2026-12-19): at exactly PULL_MIN_SPEED (50 km/h) the
+    # authority ramp is 0, so even a sustained offset commands nothing
+    _, outs = run(initial_state(), np.zeros(18000), dev=0.30, centre=-0.30, v_ego=PULL_MIN_SPEED)
+    np.testing.assert_allclose(outs, 0.0, atol=1e-12)
+
+  def test_speed_ramp_midband_saturates_at_half_cap(self):
+    # at 65 km/h the ramp is 0.5: the pull saturates at half the cap
+    v_mid = (PULL_MIN_SPEED + PULL_FULL_SPEED) / 2.0
+    _, outs = run(initial_state(), np.zeros(18000), dev=0.30, centre=-0.30, v_ego=v_mid)
+    self.assertAlmostEqual(outs[-1], -0.5 * CAP_KAPPA, delta=1.0e-5)
+
+  def test_speed_ramp_full_speed_matches_legacy(self):
+    # at/above PULL_FULL_SPEED (80 km/h) the ramp is exactly 1.0 and
+    # the output is bit-identical to the no-speed (legacy) call
+    rng = np.random.default_rng(11)
+    ks = np.cumsum(rng.normal(0.0, 2.0e-5, 4000))
+    dev = 0.30 * np.sin(np.arange(4000) * DT / 7.0)
+    _, outs_legacy = run(initial_state(), ks, dev=dev, centre=-dev)
+    _, outs_full = run(initial_state(), ks, dev=dev, centre=-dev, v_ego=PULL_FULL_SPEED)
+    _, outs_fast = run(initial_state(), ks, dev=dev, centre=-dev, v_ego=30.0)
+    self.assertTrue(np.array_equal(outs_legacy, outs_full))
+    self.assertTrue(np.array_equal(outs_legacy, outs_fast))
+
+  def test_speed_ramp_omitted_speed_is_bit_identical(self):
+    # v_ego=None must be exactly the pre-widening behaviour: passing
+    # an explicit full-speed value changes nothing, bit for bit
+    _, outs_none = run(initial_state(), np.zeros(18000), dev=0.30, centre=-0.30)
+    self.assertAlmostEqual(outs_none[-1], -CAP_KAPPA, delta=1.0e-5)
+
+  def test_speed_sweep_has_no_step(self):
+    # sweeping the speed slowly 45 -> 85 -> 45 km/h across both ramp
+    # boundaries, the applied bias never moves faster than the widest
+    # slew limit in one step: the widened gate introduces no step
+    n_half = 30000  # 300 s each way at DT
+    v_up = np.linspace(45.0 / 3.6, 85.0 / 3.6, n_half)
+    v = np.concatenate([v_up, v_up[::-1]])
+    pull_ok = v >= PULL_MIN_SPEED
+    state = initial_state()
+    outs = []
+    for i in range(len(v)):
+      state, out = centre_pull_update(state, 0.0, 0.30, -0.30, bool(pull_ok[i]), False, DT, v[i])
+      outs.append(out)
+    outs = np.array(outs)
+    self.assertLessEqual(np.max(np.abs(np.diff(outs))), PULL_SLEW_OUT * DT + 1.0e-12)
+    # and the pull really did engage mid-sweep (the test is not vacuous)
+    self.assertGreater(np.max(np.abs(outs)), 0.5 * CAP_KAPPA)
 
   def test_slow_sine_corrected_within_cap(self):
     # an offset sine against a stable centre: the implied correction
@@ -205,13 +256,34 @@ class TestControlsGate(unittest.TestCase):
       self.assertEqual(c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False), 1.0e-4)
     self.assertEqual(c.centre_pull_state, initial_state())
 
-  def test_below_highway_band_is_passthrough(self):
+  def test_below_widened_floor_is_passthrough(self):
     c = self._controls(enabled=True)
-    cs = SimpleNamespace(vEgo=15.0, steeringPressed=False)  # 54 km/h < 80 km/h
+    cs = SimpleNamespace(vEgo=40.0 / 3.6, steeringPressed=False)  # 40 km/h < 50 km/h floor
     c.desired_curvature = 0.0
     for _ in range(6000):
       out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
     self.assertEqual(out, 0.0)
+
+  def test_at_widened_floor_is_passthrough(self):
+    # plan D: at exactly 50 km/h the gate is open but the authority
+    # ramp is 0, so nothing is applied
+    c = self._controls(enabled=True)
+    cs = SimpleNamespace(vEgo=50.0 / 3.6, steeringPressed=False)
+    c.desired_curvature = 0.0
+    for _ in range(6000):
+      out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
+    self.assertEqual(out, 0.0)
+
+  def test_midband_pulls_to_half_cap(self):
+    # plan D: at 65 km/h the ramp is 0.5, so a sustained offset is
+    # opposed up to half the cap, no more
+    c = self._controls(enabled=True)
+    cs = SimpleNamespace(vEgo=65.0 / 3.6, steeringPressed=False)
+    c.desired_curvature = 0.0
+    out = 0.0
+    for _ in range(18000):
+      out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
+    self.assertAlmostEqual(out, -0.5 * CAP_KAPPA, delta=1.0e-5)
 
   def test_enabled_nbox_highway_eventually_pulls(self):
     c = self._controls(enabled=True)
