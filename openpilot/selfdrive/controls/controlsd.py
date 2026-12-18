@@ -20,7 +20,8 @@ from openpilot.selfdrive.controls.lib.latcontrol_curvature import LatControlCurv
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.e2e_lateral_pull import centre_pull_update, initial_state as centre_pull_initial_state, \
-  path_deviation_and_guard as centre_pull_deviation_and_guard, PULL_MIN_SPEED as CENTRE_PULL_MIN_SPEED
+  path_deviation_and_guard as centre_pull_deviation_and_guard, PULL_MIN_SPEED as CENTRE_PULL_MIN_SPEED, \
+  FREEZE_HOLD_TIME as CENTRE_PULL_FREEZE_HOLD
 from openpilot.selfdrive.controls.lib.nbox_longitudinal import NBOX_CAR_FINGERPRINT
 from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
@@ -54,6 +55,7 @@ class Controls:
     self.centre_pull_state = centre_pull_initial_state()
     self.centre_pull_frame = 0
     self._centre_pull_enabled = False
+    self.centre_pull_freeze_time = 0.0
 
     self.pose_calibrator = PoseCalibrator()
     self.calibrated_pose: Pose | None = None
@@ -91,9 +93,27 @@ class Controls:
       self._centre_pull_enabled = self.params.get_bool("LatCenterPullEnabled")
     if not (self._centre_pull_enabled and self.CP.carFingerprint == NBOX_CAR_FINGERPRINT and lat_active):
       self.centre_pull_state = centre_pull_initial_state()
+      self.centre_pull_freeze_time = 0.0
       return self.desired_curvature
     dev, centre, guard_ok = centre_pull_deviation_and_guard(model_v2, lat_active, standstill, CS.vEgo)
-    frozen = CS.steeringPressed or model_v2.meta.laneChangeState != LaneChangeState.off
+    # Candidate L3 (2026-12-19): the freeze used to trigger on the raw
+    # driver-torque / lane-change condition. On the 2026-12-18 evening
+    # drive that raw flag flickered (median episode ~0.4 s, asserted
+    # ~69% of the >=80 km/h lat-active time) and every flicker zeroed
+    # the pull envelope, so the learned correction almost never reached
+    # the wheel (replay of that drive: nonzero output on 3.8% of steps,
+    # max 10% of the cap, envelope median 0). The freeze now requires
+    # the raw condition to persist for CENTRE_PULL_FREEZE_HOLD seconds:
+    # sustained driver steering and lane changes (which last seconds)
+    # still cut the pull, sub-second torque flicker no longer does.
+    # The applied bias, its caps and the post-freeze settle are
+    # unchanged; with the gate closed above, behaviour is untouched.
+    raw_frozen = CS.steeringPressed or model_v2.meta.laneChangeState != LaneChangeState.off
+    if raw_frozen:
+      self.centre_pull_freeze_time += DT_CTRL
+    else:
+      self.centre_pull_freeze_time = 0.0
+    frozen = self.centre_pull_freeze_time >= CENTRE_PULL_FREEZE_HOLD
     pull_ok = guard_ok and CS.vEgo >= CENTRE_PULL_MIN_SPEED
     self.centre_pull_state, shaped = centre_pull_update(self.centre_pull_state, self.desired_curvature,
                                                         dev, centre, pull_ok, frozen, DT_CTRL, CS.vEgo)

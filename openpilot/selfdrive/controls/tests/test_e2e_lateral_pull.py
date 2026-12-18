@@ -235,6 +235,7 @@ class TestControlsGate(unittest.TestCase):
     c.centre_pull_state = initial_state()
     c.centre_pull_frame = 0
     c._centre_pull_enabled = False
+    c.centre_pull_freeze_time = 0.0
     c.desired_curvature = 0.0
     return c
 
@@ -294,6 +295,38 @@ class TestControlsGate(unittest.TestCase):
       out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
     # path sits +0.30 m off centre: the pull must oppose it, at the cap
     self.assertAlmostEqual(out, -CAP_KAPPA, delta=1.0e-5)
+
+  def test_torque_flicker_does_not_block_pull(self):
+    # candidate L3: sub-second steeringPressed flicker (the 2026-12-18
+    # evening pattern: ~0.3 s episodes) must not freeze the pull; the
+    # correction still builds to the cap at highway speed
+    c = self._controls(enabled=True)
+    cs = SimpleNamespace(vEgo=27.8, steeringPressed=False)  # 100 km/h
+    c.desired_curvature = 0.0
+    out = 0.0
+    for i in range(18000):
+      cs.steeringPressed = (i % 100) < 30  # 0.3 s pressed every 1.0 s
+      out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
+    self.assertAlmostEqual(out, -CAP_KAPPA, delta=1.0e-5)
+
+  def test_sustained_press_still_cuts_pull(self):
+    # candidate L3: a press that persists past the hold time is a real
+    # freeze - the applied bias is cut and stays cut through the settle
+    c = self._controls(enabled=True)
+    cs = SimpleNamespace(vEgo=27.8, steeringPressed=False)
+    c.desired_curvature = 0.0
+    out = 0.0
+    for _ in range(18000):
+      out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
+    self.assertAlmostEqual(out, -CAP_KAPPA, delta=1.0e-5)
+    cs.steeringPressed = True
+    for _ in range(200):  # 2 s of sustained press
+      out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
+    self.assertEqual(out, 0.0)
+    cs.steeringPressed = False
+    for _ in range(50):  # settle window after the freeze
+      out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
+    self.assertEqual(out, 0.0)
 
   def test_lat_inactive_resets_state(self):
     c = self._controls(enabled=True)

@@ -53,6 +53,12 @@ PULL_FULL_SPEED = 80.0 / 3.6  # [m/s] at/above this speed the pull has full auth
                              # speed-proportional authority instead of the full step)
 PULL_SLEW = 2.5e-4           # [1/m/s] slew-rate limit of the applied pull bias while active
 PULL_SLEW_OUT = 1.0e-3       # [1/m/s] faster unwind while the gate is closed (see e2e_pull_update)
+FREEZE_HOLD_TIME = 0.5       # [s] caller-side freeze persistence: the raw driver-steering /
+                             # lane-change condition must hold continuously this long before
+                             # it freezes the pull (candidate L3, 2026-12-19; see controlsd.
+                             # On the 2026-12-18 evening drive the raw flag flickered at a
+                             # ~0.4 s median episode and was asserted ~69% of the >=80 km/h
+                             # lat-active time, zeroing the envelope on every flicker.)
 
 
 def initial_state():
