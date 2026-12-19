@@ -20,6 +20,7 @@ from opendbc.car.car_helpers import get_car, interfaces
 from opendbc.car.interfaces import CarInterfaceBase, RadarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.cruise import VCruiseHelper
+from openpilot.selfdrive.car.nbox_shadow_objects import NBOX_OEM_DELTA_ENABLED, NBOX_OEM_LEAD_CONFIRM_ENABLED, ShadowRecorder
 
 REPLAY = "REPLAY" in os.environ
 
@@ -66,7 +67,10 @@ class Car:
   def __init__(self, CI=None, RI=None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
     self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents'])
-    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks'])
+    # customReservedRawData0 (N-BOX stock-camera objects) exists only when the
+    # stage-1 confirmation is enabled; disabled, card is exactly as before.
+    self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks'] +
+                                  (['customReservedRawData0'] if NBOX_OEM_LEAD_CONFIRM_ENABLED or NBOX_OEM_DELTA_ENABLED else []))
 
     self.can_rcv_cum_timeout_counter = 0
 
@@ -173,6 +177,10 @@ class Car:
     # card is driven by can recv, expected at 100Hz
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
+    # See nbox_shadow_objects. Never radarTracks. Off unless stage 1 is enabled.
+    self.shadow = ShadowRecorder() if (NBOX_OEM_LEAD_CONFIRM_ENABLED or NBOX_OEM_DELTA_ENABLED) and self.CP.carFingerprint == 'HONDA_NBOX_2G' else None
+    self.shadow_can: list = []
+
   def state_update(self) -> tuple[car.CarState, structs.RadarDataT | None]:
     """carState update loop, driven by can"""
 
@@ -184,6 +192,8 @@ class Car:
 
     # Update radar tracks from CAN
     RD: structs.RadarDataT | None = self.RI.update(can_list)
+    if self.shadow is not None:
+      self.shadow_can = can_list  # processed after controls in step()
 
     self.sm.update(0)
 
@@ -268,6 +278,20 @@ class Car:
 
     self.initialized_prev = initialized
     self.CS_prev = CS
+    self.shadow_update()
+
+  def shadow_update(self):
+    # Recording only, after controls. Any shadow failure disables the
+    # recorder for this session instead of reaching card.
+    can_list, self.shadow_can = self.shadow_can, []
+    if self.shadow is None:
+      return
+    try:
+      for payload in self.shadow.update(can_list):
+        self.pm.send('customReservedRawData0', messaging.new_message(None, valid=True, customReservedRawData0=payload))
+    except Exception:
+      cloudlog.exception('N-BOX shadow recorder disabled after exception')
+      self.shadow = None
 
   def params_thread(self, evt):
     while not evt.is_set():

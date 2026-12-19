@@ -12,6 +12,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import DT_MDL, Priority, config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.simple_kalman import KF1D
+from openpilot.selfdrive.car.nbox_shadow_objects import NBOX_OEM_DELTA_ENABLED, NBOX_OEM_LEAD_CONFIRM_ENABLED
 
 
 # Default lead acceleration decay set to 50% at 1s
@@ -177,7 +178,13 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
 
 
 class RadarD:
-  def __init__(self, delay: float = 0.0):
+  def __init__(self, delay: float = 0.0, nbox_confirmer=None, nbox_corrector=None):
+    # N-BOX stage-1 stock-camera lead confirmation; None (the default, and
+    # every other car) means this file behaves exactly as upstream. It is
+    # never fed through radarTracks: Track/low_speed_override would let an
+    # OEM object alone become a lead. See controls/lib/nbox_oem_confirm.py.
+    self.nbox_confirmer = nbox_confirmer
+    self.nbox_corrector = nbox_corrector  # stage 2b delta-only, separate default-OFF switch
     self.tracks: dict[int, Track] = {}
     self.kalman_params = KalmanParams(DT_MDL)
     self.lead_prob_filters = [FirstOrderFilter(0.0, 0.2, DT_MDL) for _ in range(2)]
@@ -228,6 +235,13 @@ class RadarD:
       model_v_ego = sm['modelV2'].velocity.x[0]
     else:
       model_v_ego = self.v_ego
+    if self.nbox_confirmer is not None and sm.updated.get('customReservedRawData0'):
+      try:
+        self.nbox_confirmer.update_payload(sm['customReservedRawData0'])
+      except Exception:
+        cloudlog.exception('N-BOX OEM confirmation disabled after exception')
+        self.nbox_confirmer = self.nbox_corrector = None
+
     leads_v3 = sm['modelV2'].leadsV3
     if len(leads_v3) > 1:
       for i in range(2):
@@ -238,7 +252,20 @@ class RadarD:
         else:
           self.lead_prob_filters[i].update(lead_prob)
 
-      self.radar_state.leadOne = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego, self.lead_prob_filters[0].x, low_speed_override=True)
+      lead_one = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego, self.lead_prob_filters[0].x, low_speed_override=True)
+      if self.nbox_confirmer is not None:
+        # Confirmation only, leadOne only (leadsV3[1] is a future lead), and
+        # only ever modelProb within (0.5, 0.85]. Fail closed to model-only.
+        try:
+          model_t = sm.logMonoTime['modelV2'] / 1e9
+          match = self.nbox_confirmer.match(lead_one, self.v_ego, model_t)
+          lead_one = self.nbox_confirmer.apply(lead_one, self.v_ego, model_t, match=match)
+          if self.nbox_corrector is not None:
+            lead_one = self.nbox_corrector.apply(lead_one, match, model_t)
+        except Exception:
+          cloudlog.exception('N-BOX OEM confirmation disabled after exception')
+          self.nbox_confirmer = self.nbox_corrector = None
+      self.radar_state.leadOne = lead_one
       self.radar_state.leadTwo = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[1], model_v_ego, self.lead_prob_filters[1].x, low_speed_override=False)
 
   def publish(self, pm: messaging.PubMaster):
@@ -260,10 +287,20 @@ def main() -> None:
   cloudlog.info("radard got CarParams")
 
   # *** setup messaging
-  sm = messaging.SubMaster(['modelV2', 'carState', 'radarTracks'], poll='modelV2')
+  # The reserved field is subscribed only when stage 1 is enabled on the
+  # N-BOX. It is a 0 Hz on-demand service, so SubMaster alive/freq/valid
+  # checks are unaffected, and its only other reader is loggerd.
+  nbox_confirmer = nbox_corrector = None
+  services = ['modelV2', 'carState', 'radarTracks']
+  if (NBOX_OEM_LEAD_CONFIRM_ENABLED or NBOX_OEM_DELTA_ENABLED) and CP.carFingerprint == 'HONDA_NBOX_2G':
+    from openpilot.selfdrive.controls.lib.nbox_oem_confirm import OemDeltaCorrector, OemLeadConfirmer
+    nbox_confirmer = OemLeadConfirmer()
+    nbox_corrector = OemDeltaCorrector() if NBOX_OEM_DELTA_ENABLED else None
+    services.append('customReservedRawData0')
+  sm = messaging.SubMaster(services, poll='modelV2')
   pm = messaging.PubMaster(['radarState'])
 
-  RD = RadarD(CP.radarDelay)
+  RD = RadarD(CP.radarDelay, nbox_confirmer=nbox_confirmer, nbox_corrector=nbox_corrector)
 
   while 1:
     sm.update()
