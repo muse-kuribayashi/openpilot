@@ -21,7 +21,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.e2e_lateral_pull import centre_pull_update, initial_state as centre_pull_initial_state, \
   path_deviation_and_guard as centre_pull_deviation_and_guard, PULL_MIN_SPEED as CENTRE_PULL_MIN_SPEED, \
-  FREEZE_HOLD_TIME as CENTRE_PULL_FREEZE_HOLD
+  FREEZE_HOLD_TIME as CENTRE_PULL_FREEZE_HOLD, FREEZE_TORQUE_MIN as CENTRE_PULL_FREEZE_TORQUE
 from openpilot.selfdrive.controls.lib.nbox_longitudinal import NBOX_CAR_FINGERPRINT
 from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
@@ -108,7 +108,13 @@ class Controls:
     # still cut the pull, sub-second torque flicker no longer does.
     # The applied bias, its caps and the post-freeze settle are
     # unchanged; with the gate closed above, behaviour is untouched.
-    raw_frozen = CS.steeringPressed or model_v2.meta.laneChangeState != LaneChangeState.off
+    # v6 (2026-12-22 night): steeringPressed alone fired 52.5% of the
+    # >=50 km/h engaged time on the evening route (hands-resting reaction
+    # torque, p50 1148 counts) and starved the pull to 0.0 mm of effective
+    # correction. It now freezes only at genuine-grab torque
+    # (CENTRE_PULL_FREEZE_TORQUE); lane changes freeze at any torque.
+    raw_frozen = (CS.steeringPressed and abs(CS.steeringTorque) >= CENTRE_PULL_FREEZE_TORQUE) or \
+      model_v2.meta.laneChangeState != LaneChangeState.off
     if raw_frozen:
       self.centre_pull_freeze_time += DT_CTRL
     else:

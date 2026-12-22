@@ -300,7 +300,7 @@ class TestControlsGate(unittest.TestCase):
     # evening pattern: ~0.3 s episodes) must not freeze the pull; the
     # correction still builds to the cap at highway speed
     c = self._controls(enabled=True)
-    cs = SimpleNamespace(vEgo=27.8, steeringPressed=False)  # 100 km/h
+    cs = SimpleNamespace(vEgo=27.8, steeringPressed=False, steeringTorque=1100.0)  # 100 km/h, resting-hands torque
     c.desired_curvature = 0.0
     out = 0.0
     for i in range(18000):
@@ -319,6 +319,7 @@ class TestControlsGate(unittest.TestCase):
       out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
     self.assertAlmostEqual(out, -CAP_KAPPA, delta=1.0e-5)
     cs.steeringPressed = True
+    cs.steeringTorque = 2000.0  # v6: genuine-grab-class torque is what freezes
     for _ in range(200):  # 2 s of sustained press
       out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
     self.assertEqual(out, 0.0)
@@ -326,6 +327,23 @@ class TestControlsGate(unittest.TestCase):
     for _ in range(50):  # settle window after the freeze
       out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
     self.assertEqual(out, 0.0)
+
+  def test_resting_torque_press_does_not_cut_pull(self):
+    # v6 (2026-12-22): a sustained press at resting-hands torque
+    # (1100 counts, the measured p50 of pressed time on the evening
+    # route) is the system's own steering reaction, not a driver
+    # intervention - the pull must keep working through it
+    c = self._controls(enabled=True)
+    cs = SimpleNamespace(vEgo=27.8, steeringPressed=False, steeringTorque=1100.0)
+    c.desired_curvature = 0.0
+    out = 0.0
+    for _ in range(18000):
+      out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
+    self.assertAlmostEqual(out, -CAP_KAPPA, delta=1.0e-5)
+    cs.steeringPressed = True
+    for _ in range(600):  # 6 s of sustained resting-torque press
+      out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
+    self.assertAlmostEqual(out, -CAP_KAPPA, delta=1.0e-5)
 
   def test_lat_inactive_resets_state(self):
     c = self._controls(enabled=True)
