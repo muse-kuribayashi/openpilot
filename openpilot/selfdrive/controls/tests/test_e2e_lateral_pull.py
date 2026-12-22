@@ -146,12 +146,13 @@ class TestCentrePullMath(unittest.TestCase):
     _, outs = run(initial_state(), np.zeros(len(t)), dev=dev, centre=-dev)
     np.testing.assert_allclose(outs[t >= 30], 0.0, atol=1e-12)
 
-  # test_deadband was replaced on 2026-12-22 by TestDcAcContract below:
-  # with the DC/AC split, a sustained offset inside the old 0.09 m AC
-  # deadband is supposed to be corrected by the slow DC pole, so the
-  # "inside the deadband commands nothing, ever" contract no longer
-  # holds as written. The floor / transient / guard contracts live on
-  # in C1-C8 with thresholds from the Neon + Carbon round-2 review.
+  def test_deadband(self):
+    # an offset inside the deadband commands nothing, ever
+    _, outs = run(initial_state(), np.zeros(18000), dev=PULL_DEADBAND - 0.01, centre=-(PULL_DEADBAND - 0.01))
+    np.testing.assert_allclose(outs, 0.0, atol=1e-12)
+    # just outside it, the correction is only the excess over the deadband
+    _, outs2 = run(initial_state(), np.zeros(18000), dev=PULL_DEADBAND + 0.01, centre=-(PULL_DEADBAND + 0.01))
+    self.assertAlmostEqual(outs2[-1], -0.01 * 2.0 / (PULL_LOOKAHEAD ** 2), delta=1.0e-5)
 
   def test_cap_never_exceeded(self):
     # even a huge sustained offset never pushes past the cap
@@ -300,7 +301,7 @@ class TestControlsGate(unittest.TestCase):
     # evening pattern: ~0.3 s episodes) must not freeze the pull; the
     # correction still builds to the cap at highway speed
     c = self._controls(enabled=True)
-    cs = SimpleNamespace(vEgo=27.8, steeringPressed=False, steeringTorque=1100.0)  # 100 km/h, resting-hands torque
+    cs = SimpleNamespace(vEgo=27.8, steeringPressed=False)  # 100 km/h
     c.desired_curvature = 0.0
     out = 0.0
     for i in range(18000):
@@ -319,7 +320,6 @@ class TestControlsGate(unittest.TestCase):
       out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
     self.assertAlmostEqual(out, -CAP_KAPPA, delta=1.0e-5)
     cs.steeringPressed = True
-    cs.steeringTorque = 2000.0  # v6: genuine-grab-class torque is what freezes
     for _ in range(200):  # 2 s of sustained press
       out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
     self.assertEqual(out, 0.0)
@@ -327,23 +327,6 @@ class TestControlsGate(unittest.TestCase):
     for _ in range(50):  # settle window after the freeze
       out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
     self.assertEqual(out, 0.0)
-
-  def test_resting_torque_press_does_not_cut_pull(self):
-    # v6 (2026-12-22): a sustained press at resting-hands torque
-    # (1100 counts, the measured p50 of pressed time on the evening
-    # route) is the system's own steering reaction, not a driver
-    # intervention - the pull must keep working through it
-    c = self._controls(enabled=True)
-    cs = SimpleNamespace(vEgo=27.8, steeringPressed=False, steeringTorque=1100.0)
-    c.desired_curvature = 0.0
-    out = 0.0
-    for _ in range(18000):
-      out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
-    self.assertAlmostEqual(out, -CAP_KAPPA, delta=1.0e-5)
-    cs.steeringPressed = True
-    for _ in range(600):  # 6 s of sustained resting-torque press
-      out = c.update_centre_pull(_fake_model(), cs, lat_active=True, standstill=False)
-    self.assertAlmostEqual(out, -CAP_KAPPA, delta=1.0e-5)
 
   def test_lat_inactive_resets_state(self):
     c = self._controls(enabled=True)
@@ -358,101 +341,3 @@ class TestControlsGate(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
-
-
-class TestDcAcContract(unittest.TestCase):
-  # Contract for the DC/AC two-timescale centre pull (2026-12-22).
-  # Thresholds from the Neon + Carbon round-2 adversarial review,
-  # verified against the route-8b log and a synthetic battery.
-  # corr is expressed in metres at the 10 m lookahead: corr = -kappa * L^2 / 2.
-
-  def _corr(self, outs):
-    return -outs * (PULL_LOOKAHEAD ** 2) / 2.0
-
-  def _run_ok(self, devs, oks):
-    state = initial_state()
-    outs = []
-    for i, d in enumerate(devs):
-      state, out = centre_pull_update(state, 0.0, d, -d, bool(oks[i]), False, DT)
-      outs.append(out)
-    return self._corr(np.array(outs))
-
-  def _wrong_way_s(self, corr, step_idx, new_dev):
-    n = 0
-    for c in corr[step_idx:]:
-      if abs(c) > 0.005 and c * new_dev < 0:
-        n += 1
-      else:
-        break
-    return n * DT
-
-  def test_c1_floor_is_silent(self):
-    _, outs = run(initial_state(), np.zeros(18000), dev=0.015, centre=-0.015)
-    np.testing.assert_allclose(outs, 0.0, atol=1e-12)
-
-  def test_c2_transient_suppressed(self):
-    _, outs = run(initial_state(), np.zeros(3000), dev=0.08, centre=-0.08)
-    self.assertLess(abs(self._corr(outs)[-1]), 0.025)
-
-  def test_c3_steady_symmetric(self):
-    _, op = run(initial_state(), np.zeros(18000), dev=0.09, centre=-0.09)
-    _, om = run(initial_state(), np.zeros(18000), dev=-0.09, centre=0.09)
-    cp, cm = self._corr(op)[-1], self._corr(om)[-1]
-    self.assertGreaterEqual(cp, 0.060)
-    self.assertLessEqual(cp, 0.072)
-    self.assertLess(abs(abs(cp) - abs(cm)), 1e-9)
-
-  def test_c4_composite_guard(self):
-    t = np.arange(60000) * DT
-    dev = 0.09 + 0.08 * np.sin(2 * np.pi * t / 30.0)
-    _, outs = run(initial_state(), np.zeros(60000), dev=dev, centre=-dev)
-    resid = dev - self._corr(outs)
-    h = len(t) // 2
-    self.assertLess(np.mean(resid[h:]), 0.030)
-    self.assertLess(np.std(resid[h:]) / (0.08 / np.sqrt(2)), 1.02)
-
-  def test_c5_reversals_and_phantom(self):
-    dev = np.concatenate([np.full(18000, 0.09), np.full(18000, -0.09)])
-    _, outs = run(initial_state(), np.zeros(36000), dev=dev, centre=-dev)
-    self.assertLess(self._wrong_way_s(self._corr(outs), 18000, -0.09), 12.0)
-    dev = np.concatenate([np.full(18000, 0.15), np.full(18000, -0.05)])
-    _, outs = run(initial_state(), np.zeros(36000), dev=dev, centre=-dev)
-    self.assertLess(self._wrong_way_s(self._corr(outs), 18000, -0.05), 18.0)
-    dev = np.concatenate([np.full(30000, 0.18), np.full(12000, -0.02)])
-    _, outs = run(initial_state(), np.zeros(42000), dev=dev, centre=-dev)
-    self.assertGreaterEqual(np.min(self._corr(outs)[30000:]), -1e-6)
-    dev = np.concatenate([np.full(18000, 0.09), np.full(6000, 0.0)])
-    _, outs = run(initial_state(), np.zeros(24000), dev=dev, centre=-dev)
-    self.assertLess(self._corr(outs)[18000 + 3000], 0.005)
-
-  def test_c6_no_revival_after_gate_loss(self):
-    dev = np.concatenate([np.full(18000, 0.12), np.full(1200, 0.12), np.full(6000, 0.0)])
-    cen = -dev.copy()
-    tt = np.arange(1200) * DT
-    cen[18000:19200] = 0.6 * np.sin(2 * np.pi * tt / 1.0)
-    cen[19200:] = 0.0
-    _, outs = run(initial_state(), np.zeros(25200), dev=dev, centre=cen)
-    self.assertLess(np.max(np.abs(self._corr(outs)[19200:])), 0.010)
-    devs = np.concatenate([np.full(18000, 0.12), np.full(1500, 0.12), np.full(6000, 0.0)])
-    oks = np.concatenate([np.full(18000, True), np.full(1500, False), np.full(6000, True)])
-    corr = self._run_ok(devs, oks)
-    self.assertLess(np.max(np.abs(corr[19500:])), 0.015)
-
-  def test_c7_ripple_under_dc(self):
-    t = np.arange(30000) * DT
-    dev = 0.09 + 0.30 * np.sin(2 * np.pi * t / 5.0)
-    _, outs = run(initial_state(), np.zeros(30000), dev=dev, centre=-dev)
-    corr = self._corr(outs)
-    h = len(t) // 2
-    resid = dev - corr
-    self.assertLessEqual(np.std(resid[h:]) / (0.30 / np.sqrt(2)), 1.005)
-    self.assertLess(np.max(np.abs(corr[h:] - np.mean(corr[h:]))), 0.010)
-
-  def test_c8_midband_and_lane_change(self):
-    dev = np.concatenate([np.full(18000, 0.09), np.full(18000, -0.09)])
-    _, outs = run(initial_state(), np.zeros(36000), dev=dev, centre=-dev, v_ego=18.06)
-    self.assertLess(self._wrong_way_s(self._corr(outs), 18000, -0.09), 11.0)
-    dev = np.concatenate([np.full(18000, 0.20), np.full(200, 0.20), np.full(6000, -0.05)])
-    froz = np.concatenate([np.full(18000, False), np.full(200, True), np.full(6000, False)])
-    _, outs = run(initial_state(), np.zeros(24200), dev=dev, centre=-dev, frozen=froz)
-    self.assertLess(np.max(self._corr(outs)[18200:]), 1e-6)
