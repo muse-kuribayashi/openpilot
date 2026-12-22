@@ -38,6 +38,10 @@ WIDTH0_RANGE = (2.0, 5.5)    # [m] plausible lane width at 0 m
 WIDTH10_RANGE = (2.4, 5.0)   # [m] plausible lane width at 10 m
 WIDTH_STEP_MAX = 1.2         # [m] |width(10 m) - width(0 m)|, rejects forks/merges
 PULL_TAU = 4.0               # [s] per-pole tau of the two-pole band limit on dev (per-pole corner ~0.04 Hz)
+DC_TAU = 45.0                # [s] time constant of the steady-component (DC) pole
+DC_DEADBAND = 0.02           # [m] deadband for the DC component only
+DC_DECAY_TAU_UNSTAB = 8.0    # [s] lp decay while centre is unstable (redraw class)
+DC_DECAY_TAU_NOGATE = 15.0   # [s] lp decay while stable but pull not permitted
 PULL_DEADBAND = 0.09         # [m] filtered offset below this commands no pull
 PULL_CAP = 0.12              # [m] max offset correction applied at the lookahead
 CENTRE_STAB_TAU = 5.0        # [s] EW time constant of the perceived-centre mean/variance
@@ -64,7 +68,7 @@ FREEZE_HOLD_TIME = 0.5       # [s] caller-side freeze persistence: the raw drive
 def initial_state():
   # (abs_curv_smooth, settle_timer, pull_state)
   # pull_state = (lp1, lp2, env, centre_mean, centre_var, centre_stable, bias_out)
-  return (0.0, 0.0, (0.0, 0.0, 0.0, 0.0, 0.0, True, 0.0))
+  return (0.0, 0.0, (0.0, 0.0, 0.0, 0.0, 0.0, True, 0.0, 0.0))
 
 def _interp_y(xs, ys, xq):
   # Linear interpolation of a model XY curve at xq. NaN when the curve is unusable.
@@ -109,7 +113,7 @@ def path_deviation_and_guard(model_v2, lat_active, standstill, v_ego):
               not standstill and v_ego > 0.5)
   return dev, centre, guard_ok
 
-def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt):
+def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt, fade_learn=None):
   """One step of the band-limited centre-pull (round 4). Pure function,
   also used standalone by the offline counterfactual harness.
 
@@ -124,7 +128,7 @@ def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt):
   fade: curvature fade in [0, 1] from the damping path
   Returns (new_pull_state, bias) with bias the curvature offset [1/m]
   to add to the (damped) desired curvature."""
-  lp1, lp2, env, c_mean, c_var, stable, out = pull_state
+  lp1, lp2, env, c_mean, c_var, stable, out, lp_dc = pull_state
 
   # Centre stability: exponentially-weighted mean/variance of the
   # perceived centre. Updated whenever the centre is finite; a re-draw
@@ -144,13 +148,28 @@ def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt):
     stable = False
 
   active = pull_ok and stable and not frozen_eff
+  if fade_learn is None:
+    fade_learn = fade
 
   # Learning: two cascaded one-poles on dev, at a rate scaled by the
   # curvature fade, only while active. Otherwise the poles hold.
   if active and fade > 0.0 and math.isfinite(dev):
-    a_p = 1.0 - math.exp(-dt * fade / PULL_TAU)
+    a_p = 1.0 - math.exp(-dt * fade_learn / PULL_TAU)
     lp1 += (dev - lp1) * a_p
     lp2 += (lp1 - lp2) * a_p
+    a_dc = 1.0 - math.exp(-dt * fade_learn / DC_TAU)
+    lp_dc += (dev - lp_dc) * a_dc
+
+  if frozen_eff:
+    lp1 = 0.0
+    lp2 = 0.0
+    lp_dc = 0.0
+  elif not active:
+    td = DC_DECAY_TAU_UNSTAB if not stable else DC_DECAY_TAU_NOGATE
+    dk = math.exp(-dt / td)
+    lp1 *= dk
+    lp2 *= dk
+    lp_dc *= dk
 
   # Envelope: ramps in slowly while active, out faster when not; a
   # freeze zeroes it so the re-engagement after the settle is gradual.
@@ -173,12 +192,16 @@ def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt):
   if env <= 0.0 or not stable:
     out = 0.0
   else:
-    excess = math.copysign(max(0.0, abs(lp2) - PULL_DEADBAND), lp2)
-    corr = min(max(excess, -PULL_CAP), PULL_CAP)
+    s_lp2 = lp2 if lp_dc >= 0.0 else -lp2
+    eff_dc = lp_dc * min(max(s_lp2 / DC_DEADBAND, 0.0), 1.0)
+    ex_dc = math.copysign(max(0.0, abs(eff_dc) - DC_DEADBAND), eff_dc)
+    lp_ac = lp2 - eff_dc
+    ex_ac = math.copysign(max(0.0, abs(lp_ac) - PULL_DEADBAND), lp_ac)
+    corr = min(max(ex_dc + ex_ac, -PULL_CAP), PULL_CAP)
     target = -corr * (2.0 / (PULL_LOOKAHEAD * PULL_LOOKAHEAD)) * fade * env
     step = (PULL_SLEW if active else PULL_SLEW_OUT) * dt
     out += min(max(target - out, -step), step)
-  return (lp1, lp2, env, c_mean, c_var, stable, out), out
+  return (lp1, lp2, env, c_mean, c_var, stable, out, lp_dc), out
 
 def centre_pull_update(state, kappa_in, dev, centre, pull_ok, frozen, dt, v_ego=None):
   """One step of the centre-pull alone. Mirrors the pull half of the
@@ -204,6 +227,7 @@ def centre_pull_update(state, kappa_in, dev, centre, pull_ok, frozen, dt, v_ego=
 
   abs_curv_smooth += (abs(kappa_in) - abs_curv_smooth) * (1.0 - math.exp(-dt / CURV_SMOOTH_TAU))
   fade = min(max((FADE_HI - abs_curv_smooth) / (FADE_HI - FADE_LO), 0.0), 1.0)
+  fade_curve = fade
   if v_ego is not None:
     fade *= min(max((v_ego - PULL_MIN_SPEED) / (PULL_FULL_SPEED - PULL_MIN_SPEED), 0.0), 1.0)
 
@@ -213,5 +237,5 @@ def centre_pull_update(state, kappa_in, dev, centre, pull_ok, frozen, dt, v_ego=
     settle_timer = max(0.0, settle_timer - dt)
   frozen_eff = frozen or settle_timer > 0.0
 
-  pull_state, bias = e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt)
+  pull_state, bias = e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt, fade_learn=fade_curve)
   return (abs_curv_smooth, settle_timer, pull_state), kappa_in + bias
