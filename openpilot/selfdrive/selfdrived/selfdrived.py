@@ -130,12 +130,14 @@ class SelfdriveD:
     self.logged_comm_issue = None
     self.not_running_prev = None
     self.personality = self._personality_param = self.params.get("LongitudinalPersonality", return_default=True)
-    # Muse Pilot X: N-BOX openpilot longitudinal is always relaxed, locked here
-    # at the source so MPC weights, accel boost and HUD bars agree. The saved
-    # parameter is left alone; stock ACC and other cars are unaffected.
-    self._nbox_relaxed_locked = nbox_openpilot_longitudinal(self.CP)
-    if self._nbox_relaxed_locked:
-      self.personality = log.LongitudinalPersonality.relaxed
+    # Muse Pilot X: the N-BOX relaxed lock was lifted on 2026-12-22 (Mo
+    # asked for in-drive trials of all three personalities): the saved
+    # LongitudinalPersonality parameter (default relaxed) is the source,
+    # the distance button cycles it while engaged, and MPC weights, accel
+    # boost and HUD bars all read this same value, so they stay in
+    # agreement unlocked. The flag is kept (always False now) because the
+    # button handler, the params thread and the tests key off it.
+    self._nbox_relaxed_locked = False
     self.recalibrating_seen = False
     self.startup_cruise_checked = False
     self.dm_lockout_set = False
