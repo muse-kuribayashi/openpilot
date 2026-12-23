@@ -54,6 +54,7 @@ PULL_SLEW = 2.5e-4           # [1/m/s] slew-rate limit of the applied pull bias 
 PULL_SLEW_OUT = 1.0e-3       # [1/m/s] faster unwind while the gate or fade is closed
 FREEZE_WIPE_TIME = 2.5       # [s] freeze (incl. settle) shorter than this holds learned poles (env still zeroes)
 FREEZE_HOLD_TIME = 0.5       # [s] caller-side freeze persistence (candidate L3, 2026-12-19)
+FREEZE_TORQUE_MIN = 1700.0   # [raw counts] v6 caller gate: steeringPressed only freezes learning at/above this hand torque (restored 2026-12-23; v7_fixed dropped it and controlsd import crashed)
 
 
 def initial_state():
