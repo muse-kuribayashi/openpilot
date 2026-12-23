@@ -17,7 +17,7 @@ from openpilot.selfdrive.controls.lib.accel_boost import get_accel_boost
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState, long_control_state_trans
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import get_T_FOLLOW
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
-from openpilot.selfdrive.controls.lib.nbox_longitudinal import NBOX_CAR_FINGERPRINT, NBOX_T_FOLLOW, nbox_openpilot_longitudinal
+from openpilot.selfdrive.controls.lib.nbox_longitudinal import NBOX_CAR_FINGERPRINT, nbox_openpilot_longitudinal, nbox_t_follow
 from openpilot.selfdrive.selfdrived.selfdrived import SelfdriveD
 
 RELAXED = log.LongitudinalPersonality.relaxed
@@ -53,7 +53,10 @@ def make_sm(v=10.0, d=30.0, v_lead=10.0, personality=RELAXED, model_should_stop=
 class TestNboxLongitudinalScope(OpenpilotTestCase):
   def test_fingerprint_matches_opendbc(self):
     self.assertEqual(NBOX_CAR_FINGERPRINT, str(CAR.HONDA_NBOX_2G))
-    self.assertEqual(NBOX_T_FOLLOW, 3.0)
+    # Drive+3: relaxed THW anchor 2.65 s at 70 km/h (T + 6.0/v)
+    self.assertAlmostEqual(nbox_t_follow("relaxed") + 6.0 / (70 / 3.6), 2.65, places=2)
+    self.assertLess(nbox_t_follow("aggressive"), nbox_t_follow("standard"))
+    self.assertLess(nbox_t_follow("standard"), nbox_t_follow("relaxed"))
 
   def test_only_nbox_openpilot_longitudinal(self):
     self.assertTrue(nbox_openpilot_longitudinal(params()))

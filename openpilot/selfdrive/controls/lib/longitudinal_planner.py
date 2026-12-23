@@ -12,7 +12,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.controls.lib.accel_boost import AccelBoost
 from openpilot.selfdrive.controls.lib.curve_speed import CurveSpeed
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
-from openpilot.selfdrive.controls.lib.nbox_longitudinal import NBOX_T_FOLLOW, nbox_openpilot_longitudinal
+from openpilot.selfdrive.controls.lib.nbox_longitudinal import nbox_t_follow, nbox_openpilot_longitudinal
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, LongitudinalPlanSource, MPC_SOURCES, get_safe_obstacle_distance
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, should_stop
@@ -44,7 +44,15 @@ CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 # can never engage. should_stop still considers every candidate, and
 # ACCEL_MIN/MAX, FCW and panda limits are untouched.
 HIGHWAY_E2E_RESCUE = True
-HIGHWAY_RESCUE_UP_STEP = 0.04  # [m/s^2 per frame] Fix 5: +0.8 m/s^3 at 20 Hz
+HIGHWAY_RESCUE_UP_STEP = 0.025  # [m/s^2 per frame] Drive+2: +0.50 m/s^3 at 20 Hz (was 0.04)
+# Drive+2 (2026-12-23 night, route 94 surges + Neon review): the rescue
+# had no peak cap, so release bursts reached +2.34 m/s^2. Cap the
+# rescued output's positive side; decel side and gate exits untouched.
+HIGHWAY_RESCUE_ACCEL_CAP = 0.45  # [m/s^2]
+# Independent steer guard: model-curvature veto alone missed a surge at
+# 63 deg actual steering (S#9). Block entry above 12 deg, hard-exit at 15.
+HIGHWAY_RESCUE_STEER_ENTER_MAX = 12.0  # [deg]
+HIGHWAY_RESCUE_STEER_EXIT = 15.0  # [deg]
 
 
 class HighwayE2ERescueGate:
@@ -80,7 +88,7 @@ class HighwayE2ERescueGate:
     self.enter_t = self.exit_t = self.dwell_t = 0.0
     return False
 
-  def update(self, v_ego, lead_one, lead_two, m_a, m_ss, abs_curv, dt):
+  def update(self, v_ego, lead_one, lead_two, m_a, m_ss, abs_curv, dt, abs_steer_deg=0.0):
     # Fix 1a: speed hysteresis 52 / 47 km/h
     if not self.spd_ok and v_ego >= 52.0 / 3.6:
       self.spd_ok = True
@@ -97,6 +105,8 @@ class HighwayE2ERescueGate:
 
     # Fix 3 & 4: instant safety / curve vetoes
     if not self.spd_ok or m_ss or m_a < -1.5:
+      return self._hard_exit()
+    if abs_steer_deg >= HIGHWAY_RESCUE_STEER_EXIT:
       return self._hard_exit()
     if not leads:
       if m_a < -0.35 or abs_curv > 1.0e-3:
@@ -137,7 +147,7 @@ class HighwayE2ERescueGate:
       self.cooldown_t = max(0.0, self.cooldown_t - dt)
       self.enter_t = 0.0
       return False
-    if cond_enter:
+    if cond_enter and abs_steer_deg <= HIGHWAY_RESCUE_STEER_ENTER_MAX:
       self.enter_t += dt
       if self.enter_t >= (0.2 if not leads else 0.5):
         self.active = True
@@ -208,9 +218,10 @@ class LongitudinalPlanner:
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
     self.mpc.set_weights(prev_accel_constraint, personality=personality)
-    # Muse Pilot X: 3.0 s only for N-BOX openpilot longitudinal; the stock-ACC
+    # Muse Pilot X: personality following time only for N-BOX openpilot
+    # longitudinal (Drive+3, relaxed THW 2.65 s anchor); the stock-ACC
     # warning plan and other cars pass None and keep the stock following time
-    t_follow = NBOX_T_FOLLOW if nbox_openpilot_longitudinal(self.CP) else None
+    t_follow = nbox_t_follow(personality) if nbox_openpilot_longitudinal(self.CP) else None
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
       self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality, t_follow=t_follow)
@@ -251,13 +262,16 @@ class LongitudinalPlanner:
     if HIGHWAY_E2E_RESCUE and nbox_openpilot_longitudinal(self.CP):
       rescue = self._rescue_gate.update(v_ego, sm['radarState'].leadOne, sm['radarState'].leadTwo,
                                          output_a_target_e2e, output_should_stop_e2e,
-                                         abs(sm['modelV2'].action.desiredCurvature), self.dt)
+                                         abs(sm['modelV2'].action.desiredCurvature), self.dt,
+                                         abs(sm['carState'].steeringAngleDeg))
     selectable = candidates
     if rescue:
       selectable = [c for c in candidates if c[1] != LongitudinalPlanSource.e2e]
     output_a_target, self.mpc.source, _ = min(selectable, key=lambda c: c[0])
-    if rescue and output_a_target > a_prev:
-      output_a_target = min(output_a_target, a_prev + HIGHWAY_RESCUE_UP_STEP)
+    if rescue:
+      output_a_target = min(output_a_target, HIGHWAY_RESCUE_ACCEL_CAP)
+      if output_a_target > a_prev:
+        output_a_target = min(output_a_target, a_prev + HIGHWAY_RESCUE_UP_STEP)
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
 
     # Muse Pilot X (N-BOX openpilot longitudinal only, candidate L1): the

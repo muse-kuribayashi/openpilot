@@ -10,7 +10,21 @@ and the 6.0 m stop distance are not touched.
 """
 
 NBOX_CAR_FINGERPRINT = "HONDA_NBOX_2G"  # opendbc CAR.HONDA_NBOX_2G
-NBOX_T_FOLLOW = 3.0  # s, nominal; stop distance comes on top in the MPC
+NBOX_T_FOLLOW = 3.0  # s, legacy uniform value (superseded below)
+# Drive+3 (2026-12-23 night, Mo request): personality following times.
+# THW at 70 km/h = T_FOLLOW + STOP_DISTANCE/v = T_FOLLOW + 0.31 s, so
+# relaxed lands on Mo's 2.65 s anchor (route 94 median headway was
+# 3.27 s with the uniform 3.0 s). STOP_DISTANCE and danger-zone cost
+# are untouched.
+NBOX_T_FOLLOW_BY_PERSONALITY = {
+  "relaxed": 2.34,     # THW ~2.65 s at 70 km/h
+  "standard": 2.00,    # THW ~2.31 s
+  "aggressive": 1.65,  # THW ~1.96 s
+}
+
+
+def nbox_t_follow(personality):
+  return NBOX_T_FOLLOW_BY_PERSONALITY.get(str(personality), 2.34)
 
 
 def nbox_openpilot_longitudinal(CP):
