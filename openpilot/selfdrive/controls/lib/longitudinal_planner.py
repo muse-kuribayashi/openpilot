@@ -108,6 +108,8 @@ class HighwayE2ERescueGate:
       return self._hard_exit()
     if abs_steer_deg >= HIGHWAY_RESCUE_STEER_EXIT:
       return self._hard_exit()
+    if abs_curv * v_ego * v_ego >= 1.5:
+      return self._hard_exit()
     if not leads:
       if m_a < -0.35 or abs_curv > 1.0e-3:
         return self._hard_exit()
@@ -147,7 +149,7 @@ class HighwayE2ERescueGate:
       self.cooldown_t = max(0.0, self.cooldown_t - dt)
       self.enter_t = 0.0
       return False
-    if cond_enter and abs_steer_deg <= HIGHWAY_RESCUE_STEER_ENTER_MAX:
+    if cond_enter and abs_steer_deg <= HIGHWAY_RESCUE_STEER_ENTER_MAX and abs_curv * v_ego * v_ego < 1.2:
       self.enter_t += dt
       if self.enter_t >= (0.2 if not leads else 0.5):
         self.active = True
@@ -221,7 +223,7 @@ class LongitudinalPlanner:
     # Muse Pilot X: personality following time only for N-BOX openpilot
     # longitudinal (Drive+3, relaxed THW 2.65 s anchor); the stock-ACC
     # warning plan and other cars pass None and keep the stock following time
-    t_follow = nbox_t_follow(personality) if nbox_openpilot_longitudinal(self.CP) else None
+    t_follow = nbox_t_follow(personality, v_ego) if nbox_openpilot_longitudinal(self.CP) else None
     if self.CP.openpilotLongitudinalControl:
       self.mpc.set_cur_state(self.v_desired_filter.x, self.output_a_target)
       self.mpc.update(sm['modelV2'], sm['radarState'], personality=personality, t_follow=t_follow)

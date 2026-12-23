@@ -55,7 +55,7 @@ PULL_SLEW_OUT = 1.0e-3       # [1/m/s] faster unwind while the gate or fade is c
 FREEZE_SLEW_OUT = 3.0e-3     # [1/m/s] Drive+6: 2.0 -> 3.0e-3 per Neon replay (cap bias zeroes in 0.40 s, jerk 4.15 -> 1.41 m/s^3)
 FREEZE_WIPE_TIME = 2.5       # [s] freeze (incl. settle) shorter than this holds learned poles (env still zeroes)
 FREEZE_HOLD_TIME = 0.25      # [s] Drive+5: 0.5 -> 0.25; torque gate already filters resting hands, cut sooner on real grabs
-FREEZE_TORQUE_MIN = 1700.0   # [raw counts] v6 caller gate: steeringPressed only freezes learning at/above this hand torque (restored 2026-12-23; v7_fixed dropped it and controlsd import crashed)
+FREEZE_TORQUE_MIN = 1850.0   # [raw counts] Drive+7: 1700 -> 1850; with the 0.25 s debounce the freeze duty replayed at 21.2% (route94), 1850 restores ~12% (Neon round-4)
 
 
 def initial_state():
