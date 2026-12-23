@@ -174,16 +174,21 @@ class TestCentrePullMath(unittest.TestCase):
     self.assertLess(np.max(np.abs(outs2[t >= 30])), 0.02 * CAP_KAPPA)
 
   def test_freeze_cuts_pull_and_reentry_is_gradual(self):
-    # freeze: the bias is cut at once and the command passes through
-    # exactly; after the freeze + settle the pull ramps back in
-    # gradually instead of stepping to its old value
+    # freeze: the bias is slewed to zero fast but without a one-frame
+    # step (Drive+5 snap shaping); after the freeze + settle the pull
+    # ramps back in gradually instead of stepping to its old value
     state = initial_state()
     state, outs1 = run(state, np.zeros(6000), dev=0.30, centre=-0.30)
     self.assertAlmostEqual(outs1[-1], -CAP_KAPPA, delta=3.0e-4)
     t = np.arange(0, 3, DT)
     wiggle = 2.0e-4 * np.sin(2 * math.pi * 0.5 * t)
     state, outs_frozen = run(state, wiggle, dev=0.30, centre=-0.30, frozen=True)
-    np.testing.assert_allclose(outs_frozen, wiggle, atol=1e-9)
+    bias_frozen = outs_frozen - wiggle
+    # no one-frame step: per-frame change bounded by FREEZE_SLEW_OUT
+    self.assertLessEqual(np.max(np.abs(np.diff(bias_frozen))), 2.0e-3 * DT + 1e-12)
+    # and fully yielded within 1.5 s even from the authority cap
+    # (typical bias ~5e-4 yields in ~0.25 s)
+    np.testing.assert_allclose(bias_frozen[int(1.5 / DT):], 0.0, atol=1e-12)
     state, outs_settle = run(state, np.zeros(600), dev=0.30, centre=-0.30, frozen=False)
     n_settle = int(SETTLE_TIME / DT) - 2
     np.testing.assert_allclose(outs_settle[:n_settle], 0.0, atol=1e-12)
@@ -380,11 +385,11 @@ class TestDcAcContract(unittest.TestCase):
     _, op = run(initial_state(), np.zeros(18000), dev=0.09, centre=-0.09)
     _, om = run(initial_state(), np.zeros(18000), dev=-0.09, centre=0.09)
     cp, cm = self._corr(op)[-1], self._corr(om)[-1]
-    # 2026-12-23 (v7): thresholds revised for the deliberate DC authority
-    # reduction (DC_GAIN 0.80, DC_CAP 0.06) - measured steady 0.0547.
-    # Mo approved the trade: calmer pull over stronger centring.
-    self.assertGreaterEqual(cp, 0.050)
-    self.assertLessEqual(cp, 0.060)
+    # 2026-12-23 night (Drive+5): DC authority raised back up
+    # (DC_GAIN 0.90, DC_CAP 0.07) after route 94 left-hug 12-13 cm;
+    # measured steady 0.0615 (was 0.0547 at gain 0.80).
+    self.assertGreaterEqual(cp, 0.055)
+    self.assertLessEqual(cp, 0.068)
     self.assertLess(abs(abs(cp) - abs(cm)), 1e-9)
 
   def test_c4_composite_guard(self):

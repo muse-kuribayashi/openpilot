@@ -34,11 +34,11 @@ PULL_TAU = 4.0               # [s] per-pole tau of the two-pole band limit on de
 DC_TAU = 45.0                # [s] time constant of the steady-component (DC) pole
 DC_GATE_TAU = 13.0           # [s] v7: 1-pole passive gate for eff_dc (phase lag < 90 deg, fixes CE-1)
 DC_DEADBAND = 0.02           # [m] deadband for the DC component only
-DC_GAIN = 0.80               # [-] v7: conservative DC proportional gain for real closed-loop g
-DC_CAP = 0.06                # [m] v7: DC-path authority cap at lookahead (total PULL_CAP stays 0.12 m)
+DC_GAIN = 0.90               # [-] Drive+5: 0.80 -> 0.90, stronger steady correction (route 94 left-hug 12-13 cm)
+DC_CAP = 0.07                # [m] Drive+5: 0.06 -> 0.07 (total PULL_CAP stays 0.12 m)
 DC_DECAY_TAU_UNSTAB = 8.0    # [s] lp decay while centre is unstable (redraw class)
 DC_DECAY_TAU_NOGATE = 15.0   # [s] lp decay while stable but pull not permitted
-PULL_DEADBAND = 0.09         # [m] filtered offset below this commands no pull
+PULL_DEADBAND = 0.07         # [m] Drive+5: 0.09 -> 0.07, AC path was mostly dead vs 21 cm weave sigma
 PULL_CAP = 0.12              # [m] max offset correction applied at the lookahead
 DC_STATE_CAP = PULL_CAP + DC_DEADBAND  # [m] v7-fixed (CE-2): windup clamp on lp_dc AND lp_gate (0.14 m)
 CENTRE_STAB_TAU = 5.0        # [s] EW time constant of the perceived-centre mean/variance
@@ -46,14 +46,15 @@ CENTRE_STD_MAX = 0.18        # [m] centre EW std above this disables the pull (E
 CENTRE_STD_REENABLE = 0.15   # [m] centre EW std below this re-enables it (normal driving: <= 0.14)
 CENTRE_NAN_GRACE = 0.25      # [s] v7-fixed (CE-4): ignore <=250 ms centre=NaN dropouts before tripping unstable
 NOGATE_GRACE = 0.60          # [s] v7-fixed (CE-5): hold poles/env during <=600 ms dashed-line pull_ok dropouts
-PULL_ENV_IN_TAU = 10.0       # [s] v7-fixed: paired with quadratic env*env for gentle attack + CE-5 recovery
+PULL_ENV_IN_TAU = 6.0        # [s] Drive+5: 10 -> 6, env^2 attack starved authority between freezes
 PULL_ENV_OUT_TAU = 2.0       # [s] pull envelope ramp-out
 PULL_MIN_SPEED = 50.0 / 3.6  # [m/s] the pull's gate opens at/above this speed (widened 2026-12-19, plan D)
 PULL_FULL_SPEED = 80.0 / 3.6  # [m/s] at/above this speed the pull has full authority, exactly as before
 PULL_SLEW = 2.5e-4           # [1/m/s] slew-rate limit of the applied pull bias while active
 PULL_SLEW_OUT = 1.0e-3       # [1/m/s] faster unwind while the gate or fade is closed
+FREEZE_SLEW_OUT = 2.0e-3     # [1/m/s] Drive+5: freeze-cut shaping rate (was an instant step)
 FREEZE_WIPE_TIME = 2.5       # [s] freeze (incl. settle) shorter than this holds learned poles (env still zeroes)
-FREEZE_HOLD_TIME = 0.5       # [s] caller-side freeze persistence (candidate L3, 2026-12-19)
+FREEZE_HOLD_TIME = 0.25      # [s] Drive+5: 0.5 -> 0.25; torque gate already filters resting hands, cut sooner on real grabs
 FREEZE_TORQUE_MIN = 1700.0   # [raw counts] v6 caller gate: steeringPressed only freezes learning at/above this hand torque (restored 2026-12-23; v7_fixed dropped it and controlsd import crashed)
 
 
@@ -192,8 +193,15 @@ def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt, fade
   # Otherwise apply passive 1-pole DC gate, conservative DC authority,
   # same-sign phantom-free AC subtraction, quadratic envelope attack, and
   # fast unwind when inactive (beyond brief_dropout) or faded out (CE-3).
-  if frozen_eff or env <= 0.0 or not stable:
+  if not stable:
     out = 0.0
+  elif frozen_eff or env <= 0.0:
+    # Drive+5: shape the freeze cut. The bias used to step to zero in one
+    # frame when the freeze fired (route 94 snap steps); slew it out fast
+    # instead so the wheel is not kicked, while still yielding to the
+    # driver within ~0.25 s at typical bias magnitudes.
+    step = FREEZE_SLEW_OUT * dt
+    out += min(max(0.0 - out, -step), step)
   else:
     s_gate = lp_gate if lp_dc >= 0.0 else -lp_gate
     eff_dc = math.copysign(min(abs(lp_dc), max(0.0, s_gate)), lp_dc)
