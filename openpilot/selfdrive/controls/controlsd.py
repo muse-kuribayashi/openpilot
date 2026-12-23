@@ -50,6 +50,12 @@ class Controls:
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
+    # Centre-pull output actually commanded; kept separate from
+    # desired_curvature, which must stay the pure clip state
+    # (Drive+1 2026-12-23: writing shaped back into the clip state
+    # re-added the pull bias every frame = integrator runaway,
+    # route 94 snaps; Neon review + mocchi code verification).
+    self.shaped_curvature = 0.0
     self.curvature_fault = False
 
     self.centre_pull_state = centre_pull_initial_state()
@@ -208,11 +214,12 @@ class Controls:
     # runs on a fault cycle; the state is reset instead so a later clean
     # engagement starts from zero bias.
     if not self.curvature_fault:
-      self.desired_curvature = self.update_centre_pull(model_v2, CS, CC.latActive, standstill)
+      self.shaped_curvature = self.update_centre_pull(model_v2, CS, CC.latActive, standstill)
     else:
       self.centre_pull_state = centre_pull_initial_state()
+      self.shaped_curvature = self.desired_curvature
 
-    actuators.curvature = self.desired_curvature
+    actuators.curvature = self.shaped_curvature
     if self.curvature_fault:
       # never steer on a frozen state, and never feed the controller the bad
       # inputs (integrator, buffers, int(lat_delay)); the invalid controlsState
@@ -223,7 +230,7 @@ class Controls:
       steer, lateral_output, lac_log = 0.0, 0.0, self.inactive_lateral_log()
     else:
       steer, lateral_output, lac_log = self.LaC.update(CC.latActive, CS, self.VM, lp,
-                                                       self.steer_limited_by_safety, self.desired_curvature,
+                                                       self.steer_limited_by_safety, self.shaped_curvature,
                                                        curvature_limited, lat_delay)
       if CC.latActive:
         steer, lateral_output, self.curvature_fault = guard_lateral_output(steer, lateral_output, self.curvature_fault)
@@ -295,7 +302,7 @@ class Controls:
     cs.curvature = self.curvature
     cs.longitudinalPlanMonoTime = self.sm.logMonoTime['longitudinalPlan']
     cs.lateralPlanMonoTime = self.sm.logMonoTime['modelV2']
-    cs.desiredCurvature = self.desired_curvature
+    cs.desiredCurvature = self.shaped_curvature
     cs.longControlState = self.LoC.long_control_state
     cs.upAccelCmd = float(self.LoC.pid.p)
     cs.uiAccelCmd = float(self.LoC.pid.i)
