@@ -193,10 +193,8 @@ def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt, fade
   # Otherwise apply passive 1-pole DC gate, conservative DC authority,
   # same-sign phantom-free AC subtraction, quadratic envelope attack, and
   # fast unwind when inactive (beyond brief_dropout) or faded out (CE-3).
-  if not stable:
-    out = 0.0
-  elif frozen_eff or env <= 0.0:
-    # Drive+5: shape the freeze cut. The bias used to step to zero in one
+  if frozen_eff or not stable or env <= 0.0:
+    # Drive+5/G1: shape the freeze and unstable-centre cuts (Neon round-7: not-stable instant zero was a 0.69 m/s^2 worst-case step). The bias used to step to zero in one
     # frame when the freeze fired (route 94 snap steps); slew it out fast
     # instead so the wheel is not kicked, while still yielding to the
     # driver within ~0.25 s at typical bias magnitudes.
