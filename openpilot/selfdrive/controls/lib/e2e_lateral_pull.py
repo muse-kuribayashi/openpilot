@@ -49,10 +49,10 @@ NOGATE_GRACE = 0.60          # [s] v7-fixed (CE-5): hold poles/env during <=600 
 PULL_ENV_IN_TAU = 6.0        # [s] Drive+5: 10 -> 6, env^2 attack starved authority between freezes
 PULL_ENV_OUT_TAU = 2.0       # [s] pull envelope ramp-out
 PULL_MIN_SPEED = 50.0 / 3.6  # [m/s] the pull's gate opens at/above this speed (widened 2026-12-19, plan D)
-PULL_FULL_SPEED = 80.0 / 3.6  # [m/s] at/above this speed the pull has full authority, exactly as before
+PULL_FULL_SPEED = 70.0 / 3.6  # [m/s] Drive+6: 80 -> 70, full authority at commute highway speed (Neon deep analysis: 65-75 km/h left-hug residual was ramp-starved at 0.667)
 PULL_SLEW = 2.5e-4           # [1/m/s] slew-rate limit of the applied pull bias while active
 PULL_SLEW_OUT = 1.0e-3       # [1/m/s] faster unwind while the gate or fade is closed
-FREEZE_SLEW_OUT = 2.0e-3     # [1/m/s] Drive+5: freeze-cut shaping rate (was an instant step)
+FREEZE_SLEW_OUT = 3.0e-3     # [1/m/s] Drive+6: 2.0 -> 3.0e-3 per Neon replay (cap bias zeroes in 0.40 s, jerk 4.15 -> 1.41 m/s^3)
 FREEZE_WIPE_TIME = 2.5       # [s] freeze (incl. settle) shorter than this holds learned poles (env still zeroes)
 FREEZE_HOLD_TIME = 0.25      # [s] Drive+5: 0.5 -> 0.25; torque gate already filters resting hands, cut sooner on real grabs
 FREEZE_TORQUE_MIN = 1700.0   # [raw counts] v6 caller gate: steeringPressed only freezes learning at/above this hand torque (restored 2026-12-23; v7_fixed dropped it and controlsd import crashed)

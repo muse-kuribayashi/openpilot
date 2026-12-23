@@ -73,7 +73,7 @@ class TestCentrePullMath(unittest.TestCase):
     self.assertAlmostEqual(outs[-1], -0.5 * CAP_KAPPA, delta=1.0e-5)
 
   def test_speed_ramp_full_speed_matches_legacy(self):
-    # at/above PULL_FULL_SPEED (80 km/h) the ramp is exactly 1.0 and
+    # at/above PULL_FULL_SPEED (70 km/h, Drive+6) the ramp is exactly 1.0 and
     # the output is bit-identical to the no-speed (legacy) call
     rng = np.random.default_rng(11)
     ks = np.cumsum(rng.normal(0.0, 2.0e-5, 4000))
@@ -185,7 +185,7 @@ class TestCentrePullMath(unittest.TestCase):
     state, outs_frozen = run(state, wiggle, dev=0.30, centre=-0.30, frozen=True)
     bias_frozen = outs_frozen - wiggle
     # no one-frame step: per-frame change bounded by FREEZE_SLEW_OUT
-    self.assertLessEqual(np.max(np.abs(np.diff(bias_frozen))), 2.0e-3 * DT + 1e-12)
+    self.assertLessEqual(np.max(np.abs(np.diff(bias_frozen))), 3.0e-3 * DT + 1e-12)
     # and fully yielded within 1.5 s even from the authority cap
     # (typical bias ~5e-4 yields in ~0.25 s)
     np.testing.assert_allclose(bias_frozen[int(1.5 / DT):], 0.0, atol=1e-12)
