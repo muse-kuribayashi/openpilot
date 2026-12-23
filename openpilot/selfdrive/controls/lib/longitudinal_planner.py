@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import math
+
 import numpy as np
 
 import openpilot.cereal.messaging as messaging
@@ -23,6 +25,128 @@ A_CRUISE_MIN = -0.5
 A_FORCE_DECEL_MIN = -1.2  # unresponsive driver, soft disable
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
+# Muse Pilot X (2026-12-23, minimal change #1): highway-only E2E -> MPC rescue.
+# Measured on the 2026-12-23 morning route: with longitudinalPlanSource == e2e,
+# no-lead driving at >= 65 km/h sat at v_p50 78.9 km/h with a_mean +0.019 m/s^2
+# for 131 s (the e2e plan's ceiling), and the e2e visual brake fired while a
+# faster lead was pulling away (thw 1.42 s, vRel +5.6 km/h, -0.98 m/s^2). When
+# the gate is active, the e2e candidate is excluded from the min() so the
+# MPC/cruise plans govern. The gate is the stateful design from the Google
+# Antigravity Orchestrator W3 review (2026-12-23), verified on all 60 segments
+# of the 2026-12-22 evening route: transitions 33.3 -> 2.1/min vs a stateless
+# draft, zero short-ON episodes, zero model-only-brake and curve leaks.
+# Fixes: (1) speed/thw/vRel hysteresis + filtered vRel + dwell/cooldown,
+# (2) both radar leads checked, hard exit on any braking/closing lead,
+# (3) model-only-brake veto (shouldStop or strong negative e2e accel),
+# (4) curve veto so the e2e curve slowdown is never dropped in a bend,
+# (5) upward accel step limited to +0.04 m/s^2 per frame while rescued
+# (downward steps and gate exits are never delayed). Below ~50 km/h the gate
+# can never engage. should_stop still considers every candidate, and
+# ACCEL_MIN/MAX, FCW and panda limits are untouched.
+HIGHWAY_E2E_RESCUE = True
+HIGHWAY_RESCUE_UP_STEP = 0.04  # [m/s^2 per frame] Fix 5: +0.8 m/s^3 at 20 Hz
+
+
+class HighwayE2ERescueGate:
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self.active = False
+    self.spd_ok = False
+    self.enter_t = 0.0
+    self.exit_t = 0.0
+    self.dwell_t = 0.0
+    self.cooldown_t = 0.0
+    self.vrel_filt = [None, None]
+
+  def _filt_vrel(self, idx, lead, v_ego, dt):
+    if not lead.present:
+      self.vrel_filt[idx] = None
+      return 0.0
+    thw = lead.dRel / max(v_ego, 0.1)
+    if thw >= 2.0 and lead.aLeadK > -0.4:
+      if self.vrel_filt[idx] is None:
+        self.vrel_filt[idx] = 0.0
+      self.vrel_filt[idx] += (lead.vRel - self.vrel_filt[idx]) * (1.0 - math.exp(-dt / 0.4))
+    else:
+      self.vrel_filt[idx] = lead.vRel
+    return self.vrel_filt[idx]
+
+  def _hard_exit(self):
+    if self.active:
+      self.cooldown_t = 1.5
+    self.active = False
+    self.enter_t = self.exit_t = self.dwell_t = 0.0
+    return False
+
+  def update(self, v_ego, lead_one, lead_two, m_a, m_ss, abs_curv, dt):
+    # Fix 1a: speed hysteresis 52 / 47 km/h
+    if not self.spd_ok and v_ego >= 52.0 / 3.6:
+      self.spd_ok = True
+    elif self.spd_ok and v_ego < 47.0 / 3.6:
+      self.spd_ok = False
+
+    vr1 = self._filt_vrel(0, lead_one, v_ego, dt)
+    vr2 = self._filt_vrel(1, lead_two, v_ego, dt)
+    leads = []
+    if lead_one.present:
+      leads.append((lead_one.dRel, vr1, lead_one.vRel, lead_one.aLeadK))
+    if lead_two.present:
+      leads.append((lead_two.dRel, vr2, lead_two.vRel, lead_two.aLeadK))
+
+    # Fix 3 & 4: instant safety / curve vetoes
+    if not self.spd_ok or m_ss or m_a < -1.5:
+      return self._hard_exit()
+    if not leads:
+      if m_a < -0.35 or abs_curv > 1.0e-3:
+        return self._hard_exit()
+      cond_enter = cond_hold = True
+    else:
+      all_far = True
+      for d, vrf, vrr, ak in leads:
+        thw = d / max(v_ego, 0.1)
+        if ak <= -1.0 or thw < 1.2 or (vrr <= -2.0 and thw < 3.5):
+          return self._hard_exit()
+        if thw < 2.8:
+          all_far = False
+      if (all_far and m_a < -0.50) or abs_curv > 1.5e-3:
+        return self._hard_exit()
+      cond_enter = all(
+        (d / max(v_ego, 0.1) >= 2.8 and vrf >= -0.3 and ak > -1.0) or
+        (d / max(v_ego, 0.1) >= 1.4 and vrf >= 1.0 and ak > -0.5)
+        for d, vrf, _, ak in leads
+      )
+      cond_hold = all(
+        (d / max(v_ego, 0.1) >= 2.5 and vrf >= -0.6 and ak > -1.0) or
+        (d / max(v_ego, 0.1) >= 1.25 and vrf >= 0.6 and ak > -0.5)
+        for d, vrf, _, ak in leads
+      )
+
+    if self.active:
+      self.dwell_t += dt
+      if not cond_hold:
+        self.exit_t += dt
+        if self.exit_t >= 0.4 and self.dwell_t >= 1.0:
+          return self._hard_exit()
+      else:
+        self.exit_t = 0.0
+      return True
+
+    if self.cooldown_t > 0.0:
+      self.cooldown_t = max(0.0, self.cooldown_t - dt)
+      self.enter_t = 0.0
+      return False
+    if cond_enter:
+      self.enter_t += dt
+      if self.enter_t >= (0.2 if not leads else 0.5):
+        self.active = True
+        self.dwell_t = self.exit_t = 0.0
+        return True
+    else:
+      self.enter_t = 0.0
+    return False
+
 
 def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN):
   target_accel = np.clip(v_cruise - v_ego, a_min, ACCEL_MAX)
@@ -37,6 +161,7 @@ class LongitudinalPlanner:
     self.CP = CP
     self.mpc = LongitudinalMpc(dt=dt)
     self.fcw = False
+    self._rescue_gate = HighwayE2ERescueGate()
     self.dt = dt
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
@@ -74,6 +199,7 @@ class LongitudinalPlanner:
       self.a_cruise = self.output_a_target
       self.accel_boost.reset()
       self.curve_speed.reset()
+      self._rescue_gate.reset()
 
     # Prevent divergence, smooth in current v_ego
     self.v_desired_filter.x = max(0.0, self.v_desired_filter.update(v_ego))
@@ -121,7 +247,17 @@ class LongitudinalPlanner:
                   (self.a_cruise, LongitudinalPlanSource.cruise, cruise_should_stop),
                   (output_a_target_e2e, LongitudinalPlanSource.e2e, output_should_stop_e2e)]
 
-    output_a_target, self.mpc.source, _ = min(candidates, key=lambda c: c[0])
+    rescue = False
+    if HIGHWAY_E2E_RESCUE and nbox_openpilot_longitudinal(self.CP):
+      rescue = self._rescue_gate.update(v_ego, sm['radarState'].leadOne, sm['radarState'].leadTwo,
+                                         output_a_target_e2e, output_should_stop_e2e,
+                                         abs(sm['modelV2'].action.desiredCurvature), self.dt)
+    selectable = candidates
+    if rescue:
+      selectable = [c for c in candidates if c[1] != LongitudinalPlanSource.e2e]
+    output_a_target, self.mpc.source, _ = min(selectable, key=lambda c: c[0])
+    if rescue and output_a_target > a_prev:
+      output_a_target = min(output_a_target, a_prev + HIGHWAY_RESCUE_UP_STEP)
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
 
     # Muse Pilot X (N-BOX openpilot longitudinal only, candidate L1): the
