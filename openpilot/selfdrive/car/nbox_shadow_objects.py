@@ -254,17 +254,24 @@ class ShadowRecorder:
     return payload
 
   def update(self, can_list):
+    # can_capnp_to_list yields plain (address, data, src) tuples, not
+    # CanData objects (Neon round-3: the .src attribute access raised
+    # AttributeError every cycle and polluted the log). Accept both.
     out = []
     for nanos, msgs in can_list or []:
       for m in msgs:
-        if m.src != CAMERA_BUS:
+        if isinstance(m, tuple):
+          address, dat, src = m[0], m[1], m[2]
+        else:
+          address, dat, src = m.address, m.dat, m.src
+        if src != CAMERA_BUS:
           continue
-        if m.address == HEADER:
+        if address == HEADER:
           if self.frames:
             out.append(self._finish(nanos))
-          self.frames, self.started_ns = {HEADER: bytes(m.dat)}, nanos
-        elif self.frames and (0x280 <= m.address <= 0x2DF):
-          self.frames[m.address] = bytes(m.dat)
+          self.frames, self.started_ns = {HEADER: bytes(dat)}, nanos
+        elif self.frames and (0x280 <= address <= 0x2DF):
+          self.frames[address] = bytes(dat)
     return out
 
 
