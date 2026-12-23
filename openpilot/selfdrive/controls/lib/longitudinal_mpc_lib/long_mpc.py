@@ -64,7 +64,7 @@ LEAD_FALLBACK_RANGE = [2.5, 3.5]
 
 def get_jerk_factor(personality=log.LongitudinalPersonality.standard):
   if personality==log.LongitudinalPersonality.relaxed:
-    return 1.0
+    return 1.25  # Drive+8 (Neon round-6 B1): long T_FOLLOW dives into the danger zone and brakes harder than aggressive; soften relaxed jerk
   elif personality==log.LongitudinalPersonality.standard:
     return 1.0
   elif personality==log.LongitudinalPersonality.aggressive:

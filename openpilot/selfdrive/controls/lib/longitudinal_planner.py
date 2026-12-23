@@ -49,6 +49,8 @@ HIGHWAY_RESCUE_UP_STEP = 0.025  # [m/s^2 per frame] Drive+2: +0.50 m/s^3 at 20 H
 # had no peak cap, so release bursts reached +2.34 m/s^2. Cap the
 # rescued output's positive side; decel side and gate exits untouched.
 HIGHWAY_RESCUE_ACCEL_CAP = 0.45  # [m/s^2]
+# Drive+8 B3 stage 1 (Neon round-6): personality caps, tightening only.
+HIGHWAY_RESCUE_ACCEL_CAP_BY_PERSONALITY = {"relaxed": 0.38, "standard": 0.45, "aggressive": 0.45}
 # Independent steer guard: model-curvature veto alone missed a surge at
 # 63 deg actual steering (S#9). Block entry above 12 deg, hard-exit at 15.
 HIGHWAY_RESCUE_STEER_ENTER_MAX = 12.0  # [deg]
@@ -271,7 +273,7 @@ class LongitudinalPlanner:
       selectable = [c for c in candidates if c[1] != LongitudinalPlanSource.e2e]
     output_a_target, self.mpc.source, _ = min(selectable, key=lambda c: c[0])
     if rescue:
-      output_a_target = min(output_a_target, HIGHWAY_RESCUE_ACCEL_CAP)
+      output_a_target = min(output_a_target, HIGHWAY_RESCUE_ACCEL_CAP_BY_PERSONALITY.get(str(personality), HIGHWAY_RESCUE_ACCEL_CAP))
       if output_a_target > a_prev:
         output_a_target = min(output_a_target, a_prev + HIGHWAY_RESCUE_UP_STEP)
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
