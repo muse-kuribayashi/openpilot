@@ -273,9 +273,10 @@ class LongitudinalPlanner:
       selectable = [c for c in candidates if c[1] != LongitudinalPlanSource.e2e]
     output_a_target, self.mpc.source, _ = min(selectable, key=lambda c: c[0])
     if rescue:
-      output_a_target = min(output_a_target, HIGHWAY_RESCUE_ACCEL_CAP_BY_PERSONALITY.get(str(personality), HIGHWAY_RESCUE_ACCEL_CAP))
+      from openpilot.selfdrive.controls.lib.mpx_tune import tune as _tune
+      output_a_target = min(output_a_target, min(HIGHWAY_RESCUE_ACCEL_CAP_BY_PERSONALITY.get(str(personality), HIGHWAY_RESCUE_ACCEL_CAP), _tune("RescueCap")))
       if output_a_target > a_prev:
-        output_a_target = min(output_a_target, a_prev + HIGHWAY_RESCUE_UP_STEP)
+        output_a_target = min(output_a_target, a_prev + _tune("RescueUpStep"))
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
 
     # Muse Pilot X (N-BOX openpilot longitudinal only, candidate L1): the

@@ -24,7 +24,8 @@ NBOX_T_FOLLOW_BY_PERSONALITY = {
 
 
 def nbox_t_follow(personality, v_ego=None):
-  base = NBOX_T_FOLLOW_BY_PERSONALITY.get(str(personality), 2.34)
+  from openpilot.selfdrive.controls.lib.mpx_tune import tune as _tune
+  base = NBOX_T_FOLLOW_BY_PERSONALITY.get(str(personality), 2.34) + _tune("TFollowOffset")
   # Drive+7 Table B (Neon round-4): aggressive 1.65 s is fine at/below
   # 70 km/h but tight at 80-100; ramp to 1.85 s at 100 km/h so THW
   # stays ~2.0 s. Other personalities are speed-independent.

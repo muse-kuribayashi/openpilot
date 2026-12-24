@@ -1,5 +1,7 @@
 import math
 
+from openpilot.selfdrive.controls.lib.mpx_tune import tune as _tune
+
 # Muse Pilot X (2026-12-23): v7-fixed candidate for band-limited centre-pull.
 #
 # Built directly on e2e_lateral_pull_v7_candidate.py after the W2 adversarial
@@ -155,7 +157,7 @@ def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt, fade
   # Learning (Fix 3 / CE-2): clamp BOTH lp_dc AND lp_gate to +-DC_STATE_CAP (+-0.14 m)
   # so sustained wide offsets cannot leave a stale windup inside the passive gate.
   if active and fade > 0.0 and math.isfinite(dev):
-    a_p = 1.0 - math.exp(-dt * fade_learn / PULL_TAU)
+    a_p = 1.0 - math.exp(-dt * fade_learn / _tune("PullTau"))
     lp1 += (dev - lp1) * a_p
     lp2 += (lp1 - lp2) * a_p
     a_g = 1.0 - math.exp(-dt * fade_learn / DC_GATE_TAU)
@@ -185,7 +187,7 @@ def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt, fade
       lp_dc *= dk
       lp_gate *= dk
     if not brief_dropout:
-      tau_env = PULL_ENV_IN_TAU if active else PULL_ENV_OUT_TAU
+      tau_env = _tune("PullEnvInTau") if active else PULL_ENV_OUT_TAU
       env += ((1.0 if active else 0.0) - env) * (1.0 - math.exp(-dt / tau_env))
 
   # Applied bias (Fix 4 / quadratic envelope env*env):
@@ -204,12 +206,14 @@ def e2e_pull_update(pull_state, dev, centre, pull_ok, frozen_eff, fade, dt, fade
     s_gate = lp_gate if lp_dc >= 0.0 else -lp_gate
     eff_dc = math.copysign(min(abs(lp_dc), max(0.0, s_gate)), lp_dc)
     ex_dc_raw = math.copysign(max(0.0, abs(eff_dc) - DC_DEADBAND), eff_dc)
-    ex_dc = min(max(ex_dc_raw * DC_GAIN, -DC_CAP), DC_CAP)
+    _dc_cap = _tune("DcCap")
+    ex_dc = min(max(ex_dc_raw * _tune("DcGain"), -_dc_cap), _dc_cap)
     s_lp2 = lp2 if lp_dc >= 0.0 else -lp2
     dc_for_ac = math.copysign(min(abs(eff_dc), max(0.0, s_lp2)), lp_dc)
     lp_ac = lp2 - dc_for_ac
-    ex_ac = math.copysign(max(0.0, abs(lp_ac) - PULL_DEADBAND), lp_ac)
-    corr = min(max(ex_dc + ex_ac, -PULL_CAP), PULL_CAP)
+    ex_ac = math.copysign(max(0.0, abs(lp_ac) - _tune("PullDeadband")), lp_ac)
+    _pull_cap = _tune("PullCap")
+    corr = min(max(ex_dc + ex_ac, -_pull_cap), _pull_cap)
     env_eff = env * env
     target = -corr * (2.0 / (PULL_LOOKAHEAD * PULL_LOOKAHEAD)) * fade * env_eff
     unwinding = ((not active) and (not brief_dropout)) or (fade <= 0.0)
