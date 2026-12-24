@@ -162,7 +162,13 @@ class Params:
     return self._cpp2python(t, value, default, key)
 
   def get_bool(self, key, block=False):
-    return bool(params_get_bool(self.p, self.check_key(key), block))
+    try:
+      return bool(params_get_bool(self.p, self.check_key(key), block))
+    except UnknownKeyName:
+      # Fail closed: a key added in params_keys.h is unknown to a stale
+      # compiled params extension until native rebuild; never crash a daemon.
+      cloudlog.warning(f"get_bool unknown key {key!r}, returning False")
+      return False
 
   def _put_cast(self, key, dat):
     return ensure_bytes(self.python2cpp(type(dat), self.get_type(key), dat, key))
