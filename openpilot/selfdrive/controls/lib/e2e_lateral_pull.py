@@ -238,7 +238,7 @@ def centre_pull_update(state, kappa_in, dev, centre, pull_ok, frozen, dt, v_ego=
   fade_dc = min(max((DC_FADE_HI - abs_curv_smooth) / (DC_FADE_HI - DC_FADE_LO), 0.0), 1.0)
   fade = fade_curve
   if v_ego is not None:
-    fade *= min(max((v_ego - PULL_MIN_SPEED) / (PULL_FULL_SPEED - PULL_MIN_SPEED), 0.0), 1.0)
+    fade *= min(max((v_ego - _tune("PullMinSpeedKph") / 3.6) / ((_tune("PullFullSpeedKph") - _tune("PullMinSpeedKph")) / 3.6), 0.0), 1.0)
 
   if frozen:
     settle_timer = SETTLE_TIME

@@ -19,6 +19,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, S
 from openpilot.selfdrive.controls.lib.latcontrol_curvature import LatControlCurvature
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
+from openpilot.selfdrive.controls.lib.mpx_tune import tune as _mpx_tune
 from openpilot.selfdrive.controls.lib.e2e_lateral_pull import centre_pull_update, initial_state as centre_pull_initial_state, \
   path_deviation_and_guard as centre_pull_deviation_and_guard, PULL_MIN_SPEED as CENTRE_PULL_MIN_SPEED, \
   FREEZE_HOLD_TIME as CENTRE_PULL_FREEZE_HOLD, FREEZE_TORQUE_MIN as CENTRE_PULL_FREEZE_TORQUE
@@ -119,14 +120,14 @@ class Controls:
     # torque, p50 1148 counts) and starved the pull to 0.0 mm of effective
     # correction. It now freezes only at genuine-grab torque
     # (CENTRE_PULL_FREEZE_TORQUE); lane changes freeze at any torque.
-    raw_frozen = (CS.steeringPressed and abs(CS.steeringTorque) >= CENTRE_PULL_FREEZE_TORQUE) or \
+    raw_frozen = (CS.steeringPressed and abs(CS.steeringTorque) >= _mpx_tune("FreezeTorqueMin")) or \
       model_v2.meta.laneChangeState != LaneChangeState.off
     if raw_frozen:
       self.centre_pull_freeze_time += DT_CTRL
     else:
       self.centre_pull_freeze_time = 0.0
     frozen = self.centre_pull_freeze_time >= CENTRE_PULL_FREEZE_HOLD
-    pull_ok = guard_ok and CS.vEgo >= CENTRE_PULL_MIN_SPEED
+    pull_ok = guard_ok and CS.vEgo >= _mpx_tune("PullMinSpeedKph") / 3.6
     self.centre_pull_state, shaped = centre_pull_update(self.centre_pull_state, self.desired_curvature,
                                                         dev, centre, pull_ok, frozen, DT_CTRL, CS.vEgo)
     return shaped
