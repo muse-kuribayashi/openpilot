@@ -13,8 +13,27 @@ class LatControlPID(LatControl):
                              pos_limit=self.steer_max, neg_limit=-self.steer_max)
     self.ff_factor = CP.lateralTuning.pid.kf
     self.get_steer_feedforward = CI.get_steer_feedforward_function()
+    self._mpx_frame = 0
+    self._city_damping_enabled = False
+    self._fit_pid_reset_enabled = False
+    self._params = None
+
+  def _refresh_flags(self):
+    self._mpx_frame += 1
+    if self._mpx_frame % 100 != 1:
+      return
+    try:
+      if self._params is None:
+        from openpilot.common.params import Params
+        self._params = Params()
+      self._city_damping_enabled = bool(self._params.get_bool("CityDampingEnabled"))
+      self._fit_pid_reset_enabled = bool(self._params.get_bool("FitPidResetEnabled"))
+    except Exception:
+      self._city_damping_enabled = False
+      self._fit_pid_reset_enabled = False
 
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay):
+    self._refresh_flags()
     pid_log = log.ControlsState.LateralPIDState.new_message()
     pid_log.steeringAngleDeg = float(CS.steeringAngleDeg)
     pid_log.steeringRateDeg = float(CS.steeringRateDeg)
@@ -33,6 +52,15 @@ class LatControlPID(LatControl):
       # offset does not contribute to resistive torque
       ff = self.ff_factor * self.get_steer_feedforward(angle_steers_des_no_offset, CS.vEgo)
       freeze_integrator = steer_limited_by_safety or CS.steeringPressed or CS.vEgo < 5
+      # StarPilot JP-adapted city damping (NOT US 48 mph = 77.2 km/h which hit 95.7% on route94).
+      # Active strictly < 50 km/h (8.2% on route94), max 35% attenuation below 40 km/h.
+      if self._city_damping_enabled and not CS.steeringPressed:
+        v_kph = CS.vEgo * 3.6
+        city = min(max((50.0 - v_kph) / 10.0, 0.0), 1.0)
+        centered = min(max((9.0 - abs(angle_steers_des_no_offset)) / 6.0, 0.0), 1.0)
+        error *= 1.0 - 0.35 * city * centered
+      if self._fit_pid_reset_enabled and CS.steeringPressed:
+        self.pid.reset()
 
       output_torque = self.pid.update(error,
                                 feedforward=ff,

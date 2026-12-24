@@ -58,6 +58,30 @@ HIGHWAY_RESCUE_STEER_EXIT = 15.0  # [deg]
 # H2-Prep (Neon 2026-12-24): gentle-curve LPF only (emergency ay/steer stay raw, 0 ms lag).
 HIGHWAY_RESCUE_CURV_LPF_TAU = 0.5  # [s]
 
+# W1 launch assist (default OFF via W1LaunchEnabled; uses lead.present for 0.11.3 compatibility).
+LAUNCH_BYPASS_WINDOW_S = 4.0
+LAUNCH_BYPASS_MAX_V = 4.5          # m/s (16.2 km/h)
+LAUNCH_ACCEL_CAP = 1.15            # m/s^2 (Mo manual benchmark a0_3=+1.15)
+LAUNCH_RELEASE_MIN_D = 5.0         # m
+LAUNCH_RELEASE_MIN_VLEAD = 0.8     # m/s
+LAUNCH_RELEASE_MIN_VREL = 0.6      # m/s
+LAUNCH_RELEASE_MIN_ALEAD = 0.2     # m/s^2
+LAUNCH_BYPASS_MIN_D = 4.5          # m
+LAUNCH_BYPASS_MIN_VREL = 0.3       # m/s
+LAUNCH_BYPASS_MIN_ALEAD = -0.3     # m/s^2
+
+
+def lead_confirmed_departing(lead) -> bool:
+  return bool(lead.present and lead.dRel >= LAUNCH_RELEASE_MIN_D and lead.vLead >= LAUNCH_RELEASE_MIN_VLEAD
+              and lead.vRel >= LAUNCH_RELEASE_MIN_VREL and lead.aLeadK >= LAUNCH_RELEASE_MIN_ALEAD)
+
+
+def lead_safe_for_launch(lead) -> bool:
+  if not lead.present:
+    return True
+  return bool(lead.dRel >= LAUNCH_BYPASS_MIN_D and lead.vRel >= LAUNCH_BYPASS_MIN_VREL
+              and lead.aLeadK >= LAUNCH_BYPASS_MIN_ALEAD)
+
 
 class HighwayE2ERescueGate:
   def __init__(self):
@@ -192,6 +216,10 @@ class LongitudinalPlanner:
     self.a_cruise = init_a
     self.output_a_target = init_a
     self.output_should_stop = False
+    self.launch_bypass_timer = 0.0
+    self._w1_enabled = False
+    self._w1_frame = 0
+    self._w1_params = None
 
     self.v_desired_trajectory = np.zeros(CONTROL_N)
     self.a_desired_trajectory = np.zeros(CONTROL_N)
@@ -306,6 +334,33 @@ class LongitudinalPlanner:
       if (lead.present and lead.vLead < 0.3 and v_ego < 0.6 and output_a_target < 0.0
           and self.mpc.params[0, 2] < get_safe_obstacle_distance(v_ego, t_follow)):
         self.output_should_stop = True
+
+    # W1 launch assist (opt-in W1LaunchEnabled=1; default OFF). Leaves L1 stop-hold untouched.
+    self._w1_frame += 1
+    if self._w1_frame % 100 == 1:
+      try:
+        if self._w1_params is None:
+          from openpilot.common.params import Params
+          self._w1_params = Params()
+        self._w1_enabled = bool(self._w1_params.get_bool("W1LaunchEnabled"))
+      except Exception:
+        self._w1_enabled = False
+    if self._w1_enabled and nbox_openpilot_longitudinal(self.CP):
+      lead_one = sm['radarState'].leadOne
+      lead_two = sm['radarState'].leadTwo
+      if reset_state:
+        self.launch_bypass_timer = 0.0
+      elif self.output_should_stop and v_ego < 0.5:
+        self.launch_bypass_timer = LAUNCH_BYPASS_WINDOW_S
+      elif self.launch_bypass_timer > 0.0:
+        self.launch_bypass_timer = max(0.0, self.launch_bypass_timer - self.dt)
+      l2_blocking = bool(lead_two.present and lead_two.dRel < max(lead_one.dRel, 10.0) and lead_two.vLead < LAUNCH_RELEASE_MIN_VLEAD)
+      if not reset_state and not output_should_stop_mpc and not l2_blocking and lead_confirmed_departing(lead_one):
+        self.output_should_stop = False
+      if (not reset_state and self.launch_bypass_timer > 0.0 and v_ego < LAUNCH_BYPASS_MAX_V
+          and not self.output_should_stop and output_a_target_e2e > -0.3 and output_a_target_mpc > 0.0
+          and lead_safe_for_launch(lead_one) and lead_safe_for_launch(lead_two)):
+        output_a_target = min(output_a_target_mpc, LAUNCH_ACCEL_CAP)
 
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 

@@ -75,7 +75,13 @@ class Controls:
     elif self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
       self.LaC = LatControlCurvature(self.CP, self.CI, DT_CTRL)
     elif self.CP.lateralTuning.which() == 'pid':
-      self.LaC = LatControlPID(self.CP, self.CI, DT_CTRL)
+      # Fail-closed gate: TorqTrialEnabled never activates LatControlTorque unless CP has torque params.
+      if self.params.get_bool("TorqTrialEnabled") and self.CP.lateralTuning.which() == 'torque':
+        self.LaC = LatControlTorque(self.CP, self.CI, DT_CTRL)
+      else:
+        if self.params.get_bool("TorqTrialEnabled"):
+          cloudlog.warning("TorqTrialEnabled ignored: CarParams lateralTuning is not torque (failing closed to PID)")
+        self.LaC = LatControlPID(self.CP, self.CI, DT_CTRL)
     elif self.CP.lateralTuning.which() == 'torque':
       self.LaC = LatControlTorque(self.CP, self.CI, DT_CTRL)
 
@@ -200,6 +206,15 @@ class Controls:
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
     else:
       new_desired_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
+      if self.centre_pull_frame % 100 == 1:
+        self._lct_enabled = self.params.get_bool("LaneCenterTrimEnabled")
+      if getattr(self, "_lct_enabled", False) and CC.latActive:
+        if not hasattr(self, "_lct"):
+          from openpilot.selfdrive.controls.lib.lane_center_trim import LaneCenterTrim
+          self._lct = LaneCenterTrim()
+        new_desired_curvature = self._lct.update(new_desired_curvature, model_v2, CS.vEgo, True,
+                                                 offset=0.0, gain=0.50, lat_active=CC.latActive,
+                                                 lane_change=model_v2.meta.laneChangeState != LaneChangeState.off, dt=DT_CTRL)
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
     curvature_fault_prev = self.curvature_fault
     self.desired_curvature, curvature_limited, self.curvature_fault = \
@@ -218,6 +233,15 @@ class Controls:
     else:
       self.centre_pull_state = centre_pull_initial_state()
       self.shaped_curvature = self.desired_curvature
+    if self.centre_pull_frame % 100 == 1:
+      self._hcg_enabled = self.params.get_bool("HcgEnabled")
+    if getattr(self, "_hcg_enabled", False) and not self.curvature_fault:
+      if not hasattr(self, "_hcg"):
+        from openpilot.selfdrive.controls.lib.highway_correction_gain import HighwayCorrectionGain
+        self._hcg = HighwayCorrectionGain()
+      _hcg_bypass = CS.steeringPressed or model_v2.meta.laneChangeState != LaneChangeState.off or self.steer_limited_by_safety
+      self.shaped_curvature = self._hcg.update(self.shaped_curvature, CS.vEgo, CC.latActive,
+                                               bypass=_hcg_bypass, predicted=self._hcg.predict(model_v2))
 
     actuators.curvature = self.shaped_curvature
     if self.curvature_fault:
@@ -229,6 +253,15 @@ class Controls:
       self.LaC.reset_fault()
       steer, lateral_output, lac_log = 0.0, 0.0, self.inactive_lateral_log()
     else:
+      if self.centre_pull_frame % 100 == 1:
+        self._r3_enabled = self.params.get_bool("Round3DampEnabled")
+      if getattr(self, "_r3_enabled", False) and not self.curvature_fault:
+        if not hasattr(self, "_r3_damp"):
+          from openpilot.selfdrive.controls.lib.round3_damping import Round3Damping
+          self._r3_damp = Round3Damping()
+        _r3_frozen = CS.steeringPressed or model_v2.meta.laneChangeState != LaneChangeState.off
+        self.shaped_curvature = self._r3_damp.update(self.shaped_curvature, CC.latActive, _r3_frozen, DT_CTRL)
+        actuators.curvature = self.shaped_curvature
       steer, lateral_output, lac_log = self.LaC.update(CC.latActive, CS, self.VM, lp,
                                                        self.steer_limited_by_safety, self.shaped_curvature,
                                                        curvature_limited, lat_delay)
