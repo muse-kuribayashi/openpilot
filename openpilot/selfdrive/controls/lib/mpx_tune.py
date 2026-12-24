@@ -9,19 +9,19 @@ import time
 
 # key: (default, min, max, label)
 TUNABLES = {
-  "DcGain": (0.90, 0.0, 1.2, "DC gain (steady centre correction)"),
-  "DcCap": (0.07, 0.0, 0.10, "DC cap [m]"),
-  "PullDeadband": (0.07, 0.0, 0.15, "Pull deadband [m]"),
-  "PullCap": (0.12, 0.0, 0.15, "Pull cap [m]"),
-  "PullTau": (4.0, 1.0, 10.0, "Pull tau [s] (weave filter)"),
-  "PullEnvInTau": (6.0, 2.0, 15.0, "Pull envelope attack tau [s]"),
-  "RescueCap": (0.45, 0.1, 0.45, "Rescue accel cap [m/s^2]"),
-  "RescueUpStep": (0.025, 0.005, 0.04, "Rescue accel up-step [m/s^2/frame]"),
-  "TFollowOffset": (0.0, -0.5, 0.8, "Headway offset [s]"),
-  "FreezeTorqueMin": (1850.0, 1550.0, 2200.0, "Freeze torque min [counts]"),
-  "PullMinSpeedKph": (50.0, 40.0, 60.0, "Pull min speed [km/h]"),
-  "PullFullSpeedKph": (70.0, 60.0, 85.0, "Pull full speed [km/h]"),
-  "JerkScale": (1.0, 0.85, 1.35, "Jerk scale (overall)"),
+  "DcGain": (0.90, 0.0, 1.2, "DCゲイン（中心への寄せ強さ。上げると中心に強く寄る）"),
+  "DcCap": (0.07, 0.0, 0.10, "DCキャップ（中心補正の上限[m]）"),
+  "PullDeadband": (0.07, 0.0, 0.15, "プル不感帯（この偏差以内は補正しない[m]）"),
+  "PullCap": (0.12, 0.0, 0.15, "プルキャップ（横補正の上限[m]）"),
+  "PullTau": (4.0, 1.0, 10.0, "プル時定数（蛇行フィルタ[s]。大きいほどゆったり）"),
+  "PullEnvInTau": (6.0, 2.0, 15.0, "エンベロープ立ち上がり（補正の効き始め[s]。小さいほど速い）"),
+  "RescueCap": (0.45, 0.1, 0.45, "レスキュー加速キャップ（発進・追従の加速上限）"),
+  "RescueUpStep": (0.025, 0.005, 0.04, "加速ステップ（加速の立ち上がりの速さ）"),
+  "TFollowOffset": (0.0, -0.5, 0.8, "車間オフセット（+で車間広く[s]）"),
+  "FreezeTorqueMin": (1850.0, 1550.0, 2200.0, "フリーズトルク（手で握った判定。低いほど敏感）"),
+  "PullMinSpeedKph": (50.0, 40.0, 60.0, "プル開始速度（この速度から中心補正[km/h]）"),
+  "PullFullSpeedKph": (70.0, 60.0, 85.0, "プルフル速度（補正が全開になる速度[km/h]）"),
+  "JerkScale": (1.0, 0.85, 1.35, "Jerk倍率（加減速の当たり。大きいほど滑らか）"),
 }
 
 _cache = {}
