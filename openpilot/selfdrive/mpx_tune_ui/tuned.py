@@ -1,6 +1,7 @@
-# Muse Pilot X tuning UI (2026-12-24): phone browser sliders over
-# Tailscale, parked only by convention + value clamping in mpx_tune.
-# Writes Params MpxTune<Key>; controlsd picks values up within ~1 s.
+# Muse Pilot X tuning UI (2026-12-24): phone browser big +/- buttons
+# over Tailscale. Values clamped to safe ranges in mpx_tune, so changes
+# can never widen a safety limit. Writes Params MpxTune<Key>;
+# controlsd picks values up within ~1 s.
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -13,23 +14,29 @@ PORT = 8899
 PAGE = """<!doctype html><html lang=ja><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>Muse Pilot X Tuning</title>
-<style>body{font-family:sans-serif;margin:16px;background:#111;color:#eee}
-.row{margin:18px 0}label{display:block;font-size:14px;margin-bottom:6px}
-input[type=range]{width:100%;height:36px}.val{font-weight:bold;color:#7fd}
-button{padding:12px 20px;font-size:16px;margin:8px 4px}</style></head>
-<body><h2>Muse Pilot X Tuning</h2><p>停車中に調整してね。値は即反映されるよ。</p>
+<style>body{font-family:sans-serif;margin:12px;background:#111;color:#eee}
+.row{margin:14px 0;border-bottom:1px solid #333;padding-bottom:10px}
+label{display:block;font-size:15px;margin-bottom:8px}
+.val{font-weight:bold;color:#7fd;font-size:20px}
+.btns{display:flex;gap:10px}
+button{flex:1;padding:22px 0;font-size:28px;border-radius:12px;border:0;background:#2a4;color:#fff}
+button.minus{background:#a42}
+button.reset{background:#444;font-size:16px;padding:14px 0;width:100%}</style></head>
+<body><h2>Muse Pilot X Tuning</h2>
 <div id=rows></div>
-<button onclick=resetAll()>Drive+9既定に戻す</button>
+<button class=reset onclick=resetAll()>Drive+9既定に戻す</button>
 <script>
 let T={};
 async function load(){T=await(await fetch('/api')).json();render()}
 function render(){let h='';for(let k in T){let t=T[k];
-h+=`<div class=row><label>${t.label} <span class=val id=v_${k}>${t.value}</span> (既定 ${t.default})</label>
-<input type=range min=${t.min} max=${t.max} step=${(t.max-t.min)/200} value=${t.value}
-oninput="document.getElementById('v_${k}').textContent=Number(this.value).toFixed(4)"
-onchange="setVal('${k}',this.value)"></div>`}
+h+='<div class=row><label>'+t.label+' <span class=val id=v_'+k+'>'+Number(t.value).toFixed(4)+'</span> (既定 '+t.default+')</label>'
++'<div class=btns><button class=minus onclick="step(\\''+k+'\\',-1)">−</button>'
++'<button onclick="step(\\''+k+'\\',1)">＋</button></div></div>'}
 document.getElementById('rows').innerHTML=h}
-async function setVal(k,v){await fetch('/set?k='+k+'&v='+v)}
+async function step(k,dir){let t=T[k];let s=(t.max-t.min)/40;
+let v=Math.min(t.max,Math.max(t.min,t.value+dir*s));t.value=v;
+document.getElementById('v_'+k).textContent=v.toFixed(4);
+await fetch('/set?k='+k+'&v='+v)}
 async function resetAll(){await fetch('/reset');load()}
 load();
 </script></body></html>"""
