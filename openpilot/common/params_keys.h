@@ -42,6 +42,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AlphaLongitudinalEnabled", {PERSISTENT | DEVELOPMENT_ONLY, BOOL}},
     {"LatCenterPullEnabled", {PERSISTENT, BOOL, "0"}},
     {"CommuteShadowEnabled", {PERSISTENT, BOOL, "0"}},
+    {"CscShadowEnabled", {PERSISTENT, BOOL, "0"}},
     {"MpxTuneDcGain", {PERSISTENT, STRING}},
     {"MpxTuneDcCap", {PERSISTENT, STRING}},
     {"MpxTunePullDeadband", {PERSISTENT, STRING}},

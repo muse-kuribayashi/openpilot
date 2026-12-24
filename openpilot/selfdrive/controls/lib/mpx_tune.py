@@ -5,6 +5,8 @@
 # Drive+11 (Neon review 2026-12-24): FreezeTorqueMin, PullMin/FullSpeedKph,
 # JerkScale added; cross-invariants DcCap<=PullCap and
 # eff_full = max(Full, Min+10) enforced in tune().
+import hashlib
+import json
 import time
 
 # key: (default, min, max, label)
@@ -24,9 +26,26 @@ TUNABLES = {
   "JerkScale": (1.0, 0.85, 1.35, "Jerk倍率（加減速の当たり。大きいほど滑らか）"),
 }
 
+# H1 mode: lateral centre-pull is bypassed in controlsd, so expose only longitudinal controls.
+ACTIVE_UI_KEYS = ("RescueCap", "RescueUpStep", "TFollowOffset", "JerkScale")
+STEP_SIZES = {
+  "RescueCap": 0.05,
+  "RescueUpStep": 0.005,
+  "TFollowOffset": 0.05,
+  "JerkScale": 0.05,
+}
+SLEW_RATES = {
+  "TFollowOffset": 0.05,  # s/s (prevents sudden throttle jump on rapid button taps)
+  "RescueCap": 0.10,      # m/s^2/s
+  "RescueUpStep": 0.01,   # m/s^2/frame per s
+  "JerkScale": 0.10,      # /s
+}
+
 _cache = {}
 _cache_t = 0.0
 _params = None
+_slewed = {}
+_last_applied_hash = None
 
 
 def _get_params():
@@ -71,3 +90,45 @@ def tune(key):
 
 def all_values():
   return {k: tune(k) for k in TUNABLES}
+
+
+def active_snapshot_hash(vals=None):
+  if vals is None:
+    vals = {k: round(tune(k), 4) for k in ACTIVE_UI_KEYS}
+  return hashlib.sha1(json.dumps(vals, sort_keys=True).encode()).hexdigest()[:8]
+
+
+def tune_slewed(key, dt=0.05):
+  """Clamped + cross-invariant + per-second slew-rate-limited read for control loops."""
+  target = tune(key)
+  cur = _slewed.get(key, target)
+  rate = SLEW_RATES.get(key)
+  if rate is None or dt <= 0.0:
+    _slewed[key] = target
+  else:
+    step = rate * dt
+    _slewed[key] = cur + min(max(target - cur, -step), step)
+  return _slewed[key]
+
+
+def reset_slew_state():
+  global _last_applied_hash
+  _slewed.clear()
+  _last_applied_hash = None
+
+
+def record_applied_if_changed(path="/data/mpxtune_applied.jsonl", route="", seg=-1):
+  """Append active longitudinal values only when hash changes; never raises into control."""
+  global _last_applied_hash
+  vals = {k: round(tune(k), 4) for k in ACTIVE_UI_KEYS}
+  h = active_snapshot_hash(vals)
+  if h == _last_applied_hash:
+    return False
+  _last_applied_hash = h
+  try:
+    rec = {"ts_mono_ns": time.monotonic_ns(), "route": route, "seg": seg, "hash": h, "values": vals}
+    with open(path, "a") as f:
+      f.write(json.dumps(rec) + "\n")
+    return True
+  except Exception:
+    return False

@@ -55,6 +55,8 @@ HIGHWAY_RESCUE_ACCEL_CAP_BY_PERSONALITY = {"relaxed": 0.38, "standard": 0.45, "a
 # 63 deg actual steering (S#9). Block entry above 12 deg, hard-exit at 15.
 HIGHWAY_RESCUE_STEER_ENTER_MAX = 12.0  # [deg]
 HIGHWAY_RESCUE_STEER_EXIT = 15.0  # [deg]
+# H2-Prep (Neon 2026-12-24): gentle-curve LPF only (emergency ay/steer stay raw, 0 ms lag).
+HIGHWAY_RESCUE_CURV_LPF_TAU = 0.5  # [s]
 
 
 class HighwayE2ERescueGate:
@@ -69,6 +71,7 @@ class HighwayE2ERescueGate:
     self.dwell_t = 0.0
     self.cooldown_t = 0.0
     self.vrel_filt = [None, None]
+    self.abs_curv_filt = 0.0
 
   def _filt_vrel(self, idx, lead, v_ego, dt):
     if not lead.present:
@@ -99,6 +102,9 @@ class HighwayE2ERescueGate:
 
     vr1 = self._filt_vrel(0, lead_one, v_ego, dt)
     vr2 = self._filt_vrel(1, lead_two, v_ego, dt)
+    if math.isfinite(abs_curv) and dt > 0.0:
+      a_c = 1.0 - math.exp(-dt / HIGHWAY_RESCUE_CURV_LPF_TAU)
+      self.abs_curv_filt += a_c * (abs_curv - self.abs_curv_filt)
     leads = []
     if lead_one.present:
       leads.append((lead_one.dRel, vr1, lead_one.vRel, lead_one.aLeadK))
@@ -113,7 +119,7 @@ class HighwayE2ERescueGate:
     if abs_curv * v_ego * v_ego >= 1.5:
       return self._hard_exit()
     if not leads:
-      if m_a < -0.35 or abs_curv > 1.0e-3:
+      if m_a < -0.35 or self.abs_curv_filt > 1.0e-3:
         return self._hard_exit()
       cond_enter = cond_hold = True
     else:
@@ -124,7 +130,7 @@ class HighwayE2ERescueGate:
           return self._hard_exit()
         if thw < 2.8:
           all_far = False
-      if (all_far and m_a < -0.50) or abs_curv > 1.5e-3:
+      if (all_far and m_a < -0.50) or self.abs_curv_filt > 1.5e-3:
         return self._hard_exit()
       cond_enter = all(
         (d / max(v_ego, 0.1) >= 2.8 and vrf >= -0.3 and ak > -1.0) or
@@ -179,6 +185,8 @@ class LongitudinalPlanner:
     self.dt = dt
     self.accel_boost = AccelBoost()
     self.curve_speed = CurveSpeed(dt)
+    from openpilot.selfdrive.controls.lib.csc_shadow import CscShadowLogger
+    self._csc_shadow = CscShadowLogger()
 
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, self.dt)
     self.a_cruise = init_a
@@ -273,10 +281,11 @@ class LongitudinalPlanner:
       selectable = [c for c in candidates if c[1] != LongitudinalPlanSource.e2e]
     output_a_target, self.mpc.source, _ = min(selectable, key=lambda c: c[0])
     if rescue:
-      from openpilot.selfdrive.controls.lib.mpx_tune import tune as _tune
-      output_a_target = min(output_a_target, min(HIGHWAY_RESCUE_ACCEL_CAP_BY_PERSONALITY.get(str(personality), HIGHWAY_RESCUE_ACCEL_CAP), _tune("RescueCap")))
+      from openpilot.selfdrive.controls.lib.mpx_tune import tune_slewed as _tune_slewed, record_applied_if_changed
+      record_applied_if_changed()
+      output_a_target = min(output_a_target, min(HIGHWAY_RESCUE_ACCEL_CAP_BY_PERSONALITY.get(str(personality), HIGHWAY_RESCUE_ACCEL_CAP), _tune_slewed("RescueCap", self.dt)))
       if output_a_target > a_prev:
-        output_a_target = min(output_a_target, a_prev + _tune("RescueUpStep"))
+        output_a_target = min(output_a_target, a_prev + _tune_slewed("RescueUpStep", self.dt))
     self.output_should_stop = any(should_stop for _, _, should_stop in candidates)
 
     # Muse Pilot X (N-BOX openpilot longitudinal only, candidate L1): the
@@ -301,6 +310,7 @@ class LongitudinalPlanner:
     self.output_a_target = np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX)
 
     self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_prev) / 2.0
+    self._csc_shadow.observe(sm, v_ego, v_cruise)
 
   def publish(self, sm, pm):
     plan_send = messaging.new_message('longitudinalPlan')

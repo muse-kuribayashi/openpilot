@@ -73,6 +73,15 @@ def get_jerk_factor(personality=log.LongitudinalPersonality.standard):
     raise NotImplementedError("Longitudinal personality not supported")
 
 
+def get_effective_jerk_factor(personality=log.LongitudinalPersonality.standard, jerk_scale=None):
+  # Drive+14: wire MpxTuneJerkScale into MPC jerk weights with a hard 0.75 floor
+  # so aggressive (0.85) * min scale (0.85) = 0.7225 can never under-damp cut-ins.
+  if jerk_scale is None:
+    from openpilot.selfdrive.controls.lib.mpx_tune import tune as _mpx_tune
+    jerk_scale = _mpx_tune("JerkScale")
+  return max(0.75, get_jerk_factor(personality) * float(jerk_scale))
+
+
 def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
   if personality in (log.LongitudinalPersonality.relaxed, log.LongitudinalPersonality.standard):
     return 1.45
@@ -265,7 +274,7 @@ class LongitudinalMpc:
       self.solver.cost_set(i, 'Zl', Zl)
 
   def set_weights(self, prev_accel_constraint=True, personality=log.LongitudinalPersonality.standard):
-    jerk_factor = get_jerk_factor(personality)
+    jerk_factor = get_effective_jerk_factor(personality)
     a_change_cost = A_CHANGE_COST if prev_accel_constraint else 0
     cost_weights = [X_EGO_OBSTACLE_COST, X_EGO_COST, V_EGO_COST, A_EGO_COST, jerk_factor * a_change_cost, jerk_factor * J_EGO_COST]
     constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, DANGER_ZONE_COST]
