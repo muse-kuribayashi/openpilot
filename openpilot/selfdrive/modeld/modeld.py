@@ -47,7 +47,7 @@ from openpilot.selfdrive.modeld.helpers import MODELS_DIR, chestnut_present, che
 
 SEND_RAW_PRED = os.getenv('SEND_RAW_PRED')
 
-LAT_SMOOTH_SECONDS = 0.0  # pre-X stock value (Mo 2026-12-25: reproduce pre-X lateral exactly)
+LAT_SMOOTH_SECONDS = 1.8  # old-fork pre-X feel (Mo 2026-12-05: 2.0 calm straight, 1.8 suggested; stock 0.0 gattagata 2026-12-25)
 LONG_SMOOTH_SECONDS = 0.3
 MIN_LAT_CONTROL_SPEED = 0.3
 BIG_MODEL_TIMEOUT = 60
