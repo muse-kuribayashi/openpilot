@@ -90,6 +90,71 @@ class TestMpxTuneUiExt(unittest.TestCase):
       hist = [json.loads(line) for line in f]
     self.assertEqual([h["action"] for h in hist], ["step", "preset_save", "reset", "preset_load"])
 
+  def test_smooth_defaults_match_current_constants(self):
+    # Knobs default to the pre-existing modeld constants: adding them alone
+    # must not change behaviour.
+    self.assertEqual(mpx_tune.TUNABLES["LatSmoothSeconds"][:3], (1.8, 0.0, 2.0))
+    self.assertEqual(mpx_tune.TUNABLES["LongSmoothSeconds"][:3], (0.3, 0.1, 1.0))
+    self.assertAlmostEqual(mpx_tune.tune("LatSmoothSeconds"), 1.8)
+    self.assertAlmostEqual(mpx_tune.tune("LongSmoothSeconds"), 0.3)
+    self.assertIn("LatSmoothSeconds", mpx_tune.ACTIVE_UI_KEYS)
+    self.assertIn("LongSmoothSeconds", mpx_tune.ACTIVE_UI_KEYS)
+    for k in ("LatSmoothSeconds", "LongSmoothSeconds"):
+      self.assertIn(k, mpx_tune.STEP_SIZES)
+      self.assertIn(k, mpx_tune.SLEW_RATES)
+
+  def test_nonfinite_params_fall_back_to_default_not_bound(self):
+    # "nan" used to clamp to the lower bound; for TFollowOffset that is
+    # -0.5 s (shorter gap). It must fall back to the default instead.
+    for raw in ("nan", "NaN", "inf", "-inf", "", "abc", "1.2.3"):
+      self.p.put("MpxTuneTFollowOffset", raw)
+      mpx_tune._cache_t = 0.0
+      self.assertAlmostEqual(mpx_tune.tune("TFollowOffset"), 0.0, msg=raw)
+      self.p.put("MpxTuneLatSmoothSeconds", raw)
+      mpx_tune._cache_t = 0.0
+      self.assertAlmostEqual(mpx_tune.tune("LatSmoothSeconds"), 1.8, msg=raw)
+
+  def test_out_of_range_params_still_clamp(self):
+    self.p.put("MpxTuneTFollowOffset", "-99")
+    mpx_tune._cache_t = 0.0
+    self.assertAlmostEqual(mpx_tune.tune("TFollowOffset"), -0.5)
+    self.p.put("MpxTuneLatSmoothSeconds", "99")
+    mpx_tune._cache_t = 0.0
+    self.assertAlmostEqual(mpx_tune.tune("LatSmoothSeconds"), 2.0)
+
+  def test_set_rejects_nonfinite_and_garbage_without_writing(self):
+    self.p.put("MpxTuneTFollowOffset", "0.2")
+    for i, v in enumerate(("nan", "inf", "-inf", "abc", "")):
+      code, _, _ = tuned.handle_request("/set", f"k=TFollowOffset&v={v}", params=self.p, now=20.0 + i)
+      self.assertEqual(code, 400, v)
+      self.assertEqual(self.p.get("MpxTuneTFollowOffset"), "0.2", v)
+
+  def test_set_smooth_keys_and_clamp(self):
+    code, _, _ = tuned.handle_request("/set", "k=LatSmoothSeconds&v=1.2", params=self.p, now=30.0)
+    self.assertEqual(code, 200)
+    self.assertAlmostEqual(float(self.p.get("MpxTuneLatSmoothSeconds")), 1.2)
+    code, _, _ = tuned.handle_request("/set", "k=LongSmoothSeconds&v=99", params=self.p, now=31.0)
+    self.assertEqual(code, 200)
+    self.assertAlmostEqual(float(self.p.get("MpxTuneLongSmoothSeconds")), 1.0)
+
+  def test_preset_with_nonfinite_value_rejected_atomically(self):
+    os.makedirs(tuned.PRESET_DIR, exist_ok=True)
+    with open(os.path.join(tuned.PRESET_DIR, "slot_a.json"), "w") as f:
+      json.dump({"slot": "A", "values": {"RescueCap": 0.3, "TFollowOffset": "nan"}}, f)
+    code, _, _ = tuned.handle_request("/preset/load", "slot=A", params=self.p, now=40.0)
+    self.assertEqual(code, 400)
+    self.assertIsNone(self.p.get("MpxTuneRescueCap"))
+    self.assertIsNone(self.p.get("MpxTuneTFollowOffset"))
+
+  def test_smooth_slew_moves_gradually(self):
+    self.p.put("MpxTuneLatSmoothSeconds", "1.8")
+    mpx_tune._cache_t = 0.0
+    self.assertAlmostEqual(mpx_tune.tune_slewed("LatSmoothSeconds", 0.05), 1.8)
+    self.p.put("MpxTuneLatSmoothSeconds", "0.8")
+    mpx_tune._cache_t = 0.0
+    v = mpx_tune.tune_slewed("LatSmoothSeconds", 1.0)  # slew 0.10 s/s
+    self.assertAlmostEqual(v, 1.7, places=5)
+
 
 if __name__ == "__main__":
   unittest.main()

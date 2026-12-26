@@ -58,6 +58,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"MpxTunePullMinSpeedKph", {PERSISTENT, STRING}},
     {"MpxTunePullFullSpeedKph", {PERSISTENT, STRING}},
     {"MpxTuneJerkScale", {PERSISTENT, STRING}},
+    {"MpxTuneLatSmoothSeconds", {PERSISTENT, STRING}},
+    {"MpxTuneLongSmoothSeconds", {PERSISTENT, STRING}},
     {"FirmwareQueryDone", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"ForcePowerDown", {PERSISTENT, BOOL}},
     {"GitBranch", {PERSISTENT, STRING}},

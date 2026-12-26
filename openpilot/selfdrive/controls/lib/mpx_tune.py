@@ -7,6 +7,7 @@
 # eff_full = max(Full, Min+10) enforced in tune().
 import hashlib
 import json
+import math
 import time
 
 # key: (default, min, max, label)
@@ -24,21 +25,28 @@ TUNABLES = {
   "PullMinSpeedKph": (50.0, 40.0, 60.0, "プル開始速度（この速度から中心補正[km/h]）"),
   "PullFullSpeedKph": (70.0, 60.0, 85.0, "プルフル速度（補正が全開になる速度[km/h]）"),
   "JerkScale": (1.0, 0.85, 1.35, "Jerk倍率（加減速の当たり。大きいほど滑らか）"),
+  "LatSmoothSeconds": (1.8, 0.0, 2.0, "横の滑らかさ（ハンドル指令の平滑[s]。大きいほどゆったり、0で平滑なし）"),
+  "LongSmoothSeconds": (0.3, 0.1, 1.0, "前後の滑らかさ（加減速指令の平滑[s]。大きいほどゆったり）"),
 }
 
-# H1 mode: lateral centre-pull is bypassed in controlsd, so expose only longitudinal controls.
-ACTIVE_UI_KEYS = ("RescueCap", "RescueUpStep", "TFollowOffset", "JerkScale")
+# H1 mode: lateral centre-pull is bypassed in controlsd, so its keys stay hidden.
+# Lat/LongSmoothSeconds are live (modeld smoothing + delay declaration), so they are exposed.
+ACTIVE_UI_KEYS = ("RescueCap", "RescueUpStep", "TFollowOffset", "JerkScale", "LatSmoothSeconds", "LongSmoothSeconds")
 STEP_SIZES = {
   "RescueCap": 0.05,
   "RescueUpStep": 0.005,
   "TFollowOffset": 0.05,
   "JerkScale": 0.05,
+  "LatSmoothSeconds": 0.05,
+  "LongSmoothSeconds": 0.025,
 }
 SLEW_RATES = {
   "TFollowOffset": 0.05,  # s/s (prevents sudden throttle jump on rapid button taps)
   "RescueCap": 0.10,      # m/s^2/s
   "RescueUpStep": 0.01,   # m/s^2/frame per s
   "JerkScale": 0.10,      # /s
+  "LatSmoothSeconds": 0.10,   # s/s (smoothing tau itself moves gradually)
+  "LongSmoothSeconds": 0.05,  # s/s
 }
 
 _cache = {}
@@ -59,6 +67,22 @@ def _get_params():
   return _params or None
 
 
+def safe_value(raw, default, lo, hi):
+  """Parse a stored/requested value fail-closed.
+
+  Missing, unparsable, or non-finite (nan/inf) input returns the default,
+  never a range bound: min(hi, max(lo, nan)) is lo, which for
+  TFollowOffset would shorten the following gap. Finite values clamp.
+  """
+  try:
+    v = float(raw) if raw is not None and raw != "" else default
+  except (TypeError, ValueError):
+    return default
+  if not math.isfinite(v):
+    return default
+  return min(hi, max(lo, v))
+
+
 def _refresh():
   global _cache_t
   now = time.monotonic()
@@ -70,16 +94,15 @@ def _refresh():
     for k, (d, l, h, _) in TUNABLES.items():
       try:
         raw = p.get("MpxTune" + k)
-        v = float(raw) if raw else d
       except Exception:
-        v = d
-      _cache[k] = min(h, max(l, v))
+        raw = None
+      _cache[k] = safe_value(raw, d, l, h)
 
 
 def tune(key):
   _refresh()
-  default = TUNABLES[key][0]
-  v = _cache.get(key, default)
+  default, lo, hi, _ = TUNABLES[key]
+  v = safe_value(_cache.get(key, default), default, lo, hi)
   # cross-invariants (Neon review)
   if key == "DcCap":
     v = min(v, _cache.get("PullCap", TUNABLES["PullCap"][0]))
@@ -102,6 +125,8 @@ def tune_slewed(key, dt=0.05):
   """Clamped + cross-invariant + per-second slew-rate-limited read for control loops."""
   target = tune(key)
   cur = _slewed.get(key, target)
+  if not math.isfinite(cur):
+    cur = target
   rate = SLEW_RATES.get(key)
   if rate is None or dt <= 0.0:
     _slewed[key] = target

@@ -19,12 +19,11 @@ from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, S
 from openpilot.selfdrive.controls.lib.latcontrol_curvature import LatControlCurvature
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
-from openpilot.selfdrive.controls.lib.mpx_tune import tune as _mpx_tune
+from openpilot.selfdrive.controls.lib.mpx_tune import tune as _mpx_tune, tune_slewed as _mpx_tune_slewed
 from openpilot.selfdrive.controls.lib.e2e_lateral_pull import centre_pull_update, initial_state as centre_pull_initial_state, \
   path_deviation_and_guard as centre_pull_deviation_and_guard, PULL_MIN_SPEED as CENTRE_PULL_MIN_SPEED, \
   FREEZE_HOLD_TIME as CENTRE_PULL_FREEZE_HOLD, FREEZE_TORQUE_MIN as CENTRE_PULL_FREEZE_TORQUE
 from openpilot.selfdrive.controls.lib.nbox_longitudinal import NBOX_CAR_FINGERPRINT
-from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 State = log.SelfdriveState.OpenpilotState
@@ -216,7 +215,7 @@ class Controls:
         new_desired_curvature = self._lct.update(new_desired_curvature, model_v2, CS.vEgo, True,
                                                  offset=0.0, gain=0.50, lat_active=CC.latActive,
                                                  lane_change=model_v2.meta.laneChangeState != LaneChangeState.off, dt=DT_CTRL)
-    lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
+    lat_delay = self.sm["lateralDelay"].lateralDelay + _mpx_tune_slewed("LatSmoothSeconds", DT_CTRL)
     curvature_fault_prev = self.curvature_fault
     self.desired_curvature, curvature_limited, self.curvature_fault = \
       update_desired_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll, self.curvature, lat_delay,

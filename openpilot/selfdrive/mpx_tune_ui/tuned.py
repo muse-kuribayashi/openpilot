@@ -3,6 +3,7 @@
 # Drive+14: H1 lateral keys hidden, Slot A/B presets, append-only history JSONL,
 # and 400 ms per-key debounce to avoid accidental double-tap jumps.
 import json
+import math
 import os
 import time
 from datetime import datetime, timezone, timedelta
@@ -10,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
 
 from openpilot.common.params import Params
-from openpilot.selfdrive.controls.lib.mpx_tune import ACTIVE_UI_KEYS, STEP_SIZES, TUNABLES, active_snapshot_hash, tune
+from openpilot.selfdrive.controls.lib.mpx_tune import ACTIVE_UI_KEYS, STEP_SIZES, TUNABLES, active_snapshot_hash, safe_value, tune
 
 PORT = 8899
 DEBOUNCE_S = 0.40
@@ -36,7 +37,7 @@ label{display:block;font-size:15px;margin-bottom:8px}
 button{flex:1;padding:22px 0;font-size:28px;border-radius:12px;border:0;background:#2a4;color:#fff}
 button.minus{background:#a42}
 .note{font-size:12px;color:#999;margin-top:12px}</style></head>
-<body><h2>Muse Pilot X Tuning (縦専用 / H1)</h2>
+<body><h2>Muse Pilot X Tuning</h2>
 <div class=bar>
   <button class=base onclick="call('/reset')">Baseline</button>
   <button onclick="call('/preset/load?slot=A')">Slot A</button>
@@ -47,7 +48,7 @@ button.minus{background:#a42}
   <button class=save onclick="call('/preset/save?slot=B')">Bへ保存</button>
 </div>
 <div id=rows></div>
-<div class=note>横系キーは H1 バイパス中のため非表示（誤操作防止）。</div>
+<div class=note>中心プル系キーは H1 バイパス中のため非表示（誤操作防止）。平滑ツマミは走行中に効く。</div>
 <script>
 let T={};
 async function load(){const d=await(await fetch('/api')).json();T=d.active;render()}
@@ -68,7 +69,7 @@ load();
 def _append_history(action, slot="", key="", old=None, new=None, params=None):
   try:
     os.makedirs(DATA_DIR, exist_ok=True)
-    vals = {k: round(float(params.get("MpxTune" + k) or TUNABLES[k][0]), 4) for k in ACTIVE_UI_KEYS} if params else {}
+    vals = {k: round(safe_value(params.get("MpxTune" + k), *TUNABLES[k][:3]), 4) for k in ACTIVE_UI_KEYS} if params else {}
     rec = {
       "ts_wall": datetime.now(JST).isoformat(timespec="seconds"),
       "ts_mono_ns": time.monotonic_ns(),
@@ -124,12 +125,20 @@ def handle_request(path, query, params=None, now=None):
       return 400, "inactive_or_unknown_key", "text/plain"
     if t_now - _last_set_t.get(k, -1e9) < DEBOUNCE_S:
       return 429, "debounced", "text/plain"
-    _last_set_t[k] = t_now
     d, lo, hi, _ = TUNABLES[k]
-    raw_old = p.get("MpxTune" + k)
-    old = float(raw_old) if raw_old else d
-    v = min(hi, max(lo, float(q.get("v", [d])[0])))
-    p.put("MpxTune" + k, str(v))
+    try:
+      v = float(q.get("v", [""])[0])
+    except (TypeError, ValueError):
+      return 400, "invalid_value", "text/plain"
+    if not math.isfinite(v):
+      return 400, "invalid_value", "text/plain"
+    _last_set_t[k] = t_now
+    v = min(hi, max(lo, v))
+    old = safe_value(p.get("MpxTune" + k), d, lo, hi)
+    try:
+      p.put("MpxTune" + k, str(v))
+    except Exception:
+      return 503, "params_write_failed", "text/plain"
     _append_history("step", key=k, old=old, new=v, params=p)
     return 200, "ok", "text/plain"
 
@@ -140,8 +149,7 @@ def handle_request(path, query, params=None, now=None):
     vals = {}
     for k in ACTIVE_UI_KEYS:
       d, lo, hi, _ = TUNABLES[k]
-      raw = p.get("MpxTune" + k)
-      vals[k] = min(hi, max(lo, float(raw) if raw else d))
+      vals[k] = safe_value(p.get("MpxTune" + k), d, lo, hi)
     _atomic_write_json(_preset_path(slot), {"slot": slot, "values": vals})
     _append_history("preset_save", slot=slot, params=p)
     return 200, "ok", "text/plain"
@@ -153,19 +161,40 @@ def handle_request(path, query, params=None, now=None):
     pp = _preset_path(slot)
     if not os.path.exists(pp):
       return 404, "preset_missing", "text/plain"
-    with open(pp) as f:
-      vals = json.load(f).get("values", {})
+    try:
+      with open(pp) as f:
+        vals = json.load(f).get("values", {})
+    except Exception:
+      return 400, "preset_unreadable", "text/plain"
+    staged = {}
     for k in ACTIVE_UI_KEYS:
       if k in vals:
-        _, lo, hi, _ = TUNABLES[k]
-        p.put("MpxTune" + k, str(min(hi, max(lo, float(vals[k])))))
+        d, lo, hi, _ = TUNABLES[k]
+        try:
+          v = float(vals[k])
+        except (TypeError, ValueError):
+          return 400, "preset_invalid_value", "text/plain"
+        if not math.isfinite(v):
+          return 400, "preset_invalid_value", "text/plain"
+        staged[k] = min(hi, max(lo, v))
+    try:
+      for k, v in staged.items():
+        p.put("MpxTune" + k, str(v))
+    except Exception:
+      return 503, "params_write_failed", "text/plain"
     _append_history("preset_load", slot=slot, params=p)
     return 200, "ok", "text/plain"
 
   if path == "/reset":
+    failed = []
     for k in ACTIVE_UI_KEYS:
-      p.remove("MpxTune" + k)
+      try:
+        p.remove("MpxTune" + k)
+      except Exception:
+        failed.append(k)
     _append_history("reset", slot="Baseline", params=p)
+    if failed:
+      return 503, "params_remove_failed:" + ",".join(failed), "text/plain"
     return 200, "ok", "text/plain"
 
   return 200, PAGE, "text/html; charset=utf-8"
