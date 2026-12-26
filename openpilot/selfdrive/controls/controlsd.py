@@ -133,9 +133,10 @@ class Controls:
     else:
       self.centre_pull_freeze_time = 0.0
     frozen = self.centre_pull_freeze_time >= CENTRE_PULL_FREEZE_HOLD
-    # H1 lateral revert (Neon design 2026-12-24, Mo-approved): centre pull
-    # fully bypassed, shaped = desired (pre-X lateral base). Longitudinal X kept.
-    return self.desired_curvature
+    pull_ok = guard_ok and CS.vEgo >= _mpx_tune("PullMinSpeedKph") / 3.6
+    self.centre_pull_state, shaped = centre_pull_update(self.centre_pull_state, self.desired_curvature,
+                                                        dev, centre, pull_ok, frozen, DT_CTRL, CS.vEgo)
+    return shaped
 
   def inactive_lateral_log(self):
     # default (inactive) log of the type publish() expects, for fault cycles
